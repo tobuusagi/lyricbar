@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">LyricBar</string>
+    <string name="open_notification_access">开启通知访问权限</string>
+    <string name="open_settings">设置</string>
+    <string name="status_ok">通知访问：已授权，感知层工作中</string>
+    <string name="status_missing">通知访问：未授权，感知层不工作——请先开启，否则无法感知播放</string>
+    <string name="lock_screen_title">锁屏显示歌词</string>
+    <string name="lock_screen_summary">锁定时在锁屏上显示悬浮歌词（默认开启）</string>
+    <string name="fgs_title">歌词同步中</string>
+    <string name="fgs_text">状态栏歌词保持同步</string>
+    <string name="fgs_channel">歌词同步</string>
+</resources>
