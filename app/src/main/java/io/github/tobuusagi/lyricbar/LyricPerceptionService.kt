@@ -51,9 +51,15 @@ class LyricPerceptionService : Service() {
     private val lifecycle = ServiceLifecycle()
     private lateinit var overlay: OverlayWindow
     private lateinit var settings: SettingsRepository
+    private lateinit var watcher: SessionWatcher
     private val handler = Handler(Looper.getMainLooper())
     private val ticker = object : Runnable {
         override fun run() {
+            // fix-2: continuous playback must refresh the idle timer, or a
+            // long session would be stopped at 30 minutes despite being active.
+            if (watcher.playingSessions().isNotEmpty()) {
+                lifecycle.onPlaybackActive()
+            }
             if (lifecycle.onTick()) {
                 stopSelf()
                 return
@@ -67,7 +73,9 @@ class LyricPerceptionService : Service() {
     override fun onCreate() {
         super.onCreate()
         settings = SettingsRepository(this)
-        overlay = OverlayWindow(this, PlaceholderLyricRenderer(this))
+        overlay = OverlayHost.get(this)
+        watcher = SessionWatcher(this)
+        AutoResumeHook.attach(this)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {

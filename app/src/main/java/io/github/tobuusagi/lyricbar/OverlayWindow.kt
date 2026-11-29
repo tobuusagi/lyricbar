@@ -59,8 +59,15 @@ class OverlayWindow(
         } catch (e: WindowManager.BadTokenException) {
             attached = false
         } catch (e: SecurityException) {
-            // ROM refused the lock-screen flag: stay hidden, no crash, no residue.
-            attached = false
+            // The ROM may reject only the show-when-locked flag while the
+            // plain overlay would be fine: retry once without the flag before
+            // giving up. Either way there is no crash and no residue.
+            if (!showOnLockScreen) return
+            try {
+                windowManager.addView(renderer.contentView(), params(false))
+                attached = true
+            } catch (ignored: SecurityException) {
+            }
         }
     }
 

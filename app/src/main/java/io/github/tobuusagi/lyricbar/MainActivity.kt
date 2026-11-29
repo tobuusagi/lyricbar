@@ -19,10 +19,13 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var statusView: TextView
     private lateinit var settings: SettingsRepository
+    private lateinit var watcher: SessionWatcher
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         settings = SettingsRepository(this)
+        watcher = SessionWatcher(this)
+        AutoResumeHook.attach(this)
 
         statusView = TextView(this).apply { setPadding(32, 32, 32, 32) }
         val grantButton = Button(this).apply {
@@ -35,10 +38,22 @@ class MainActivity : AppCompatActivity() {
                 startActivity(android.content.Intent(this@MainActivity, SettingsActivity::class.java))
             }
         }
+        val startButton = Button(this).apply {
+            text = getString(R.string.start_perception)
+            setOnClickListener {
+                // Manual entry: same fixed ordering (window first, then service).
+                PlaybackResumer.resume(
+                    this@MainActivity,
+                    OverlayHost.get(this@MainActivity),
+                    settings,
+                )
+            }
+        }
         setContentView(LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             addView(statusView)
             addView(grantButton)
+            addView(startButton)
             addView(settingsButton)
         })
     }

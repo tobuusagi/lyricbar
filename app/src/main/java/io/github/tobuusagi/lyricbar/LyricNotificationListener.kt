@@ -14,6 +14,12 @@ import android.service.notification.StatusBarNotification
  * - Authorization gate: [isAuthorized] backs the first-run guide and the
  *   persistent status row. [SessionWatcher] refuses to enumerate sessions
  *   while this returns false, so the layer fails loudly, never silently.
+ * - v1 only integrates 光锥: [shouldObserve] drops every other package
+ *   before any callback runs.
+ * - Auto-resume: [autoResume] is a static hook (the listener instance is
+ *   created by the system), assigned by MainActivity / the foreground
+ *   service. It fires only for the coneplayer package and routes through
+ *   [PlaybackResumer]'s fixed show-window-first ordering.
  * - Cross-check skeleton: title/artist from player notifications, delivered
  *   to [Listener] for song-identity cross-validation (parsing layer consumes).
  * - Fallback skeleton: notification text that already carries the current
@@ -34,6 +40,8 @@ class LyricNotificationListener : NotificationListenerService() {
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {
+        if (!shouldObserve(sbn.packageName)) return
+        autoResume?.invoke(applicationContext)
         val extras = sbn.notification.extras ?: Bundle()
         val title = extras.getCharSequence("android.title")?.toString()
         val artist = extras.getCharSequence("android.text")?.toString()
@@ -51,6 +59,19 @@ class LyricNotificationListener : NotificationListenerService() {
     }
 
     companion object {
+        /** v1 only integrates 光锥; notifications from other apps never enter the layer. */
+        const val CONEPLAYER_PACKAGE = "ink.trantor.coneplayer.gp"
+
+        /** Pure gate for tests: only the coneplayer package is observed. */
+        fun shouldObserve(packageName: String?): Boolean = packageName == CONEPLAYER_PACKAGE
+
+        /**
+         * Auto-resume hook, assigned by MainActivity / the foreground service.
+         * Static because the listener instance is created by the system.
+         */
+        @Volatile
+        var autoResume: ((Context) -> Unit)? = null
+
         private const val SEP = ":"
 
         /** True when the user enabled notification access for this app. */

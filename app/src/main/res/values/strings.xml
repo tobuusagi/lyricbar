@@ -3,6 +3,7 @@
     <string name="app_name">LyricBar</string>
     <string name="open_notification_access">开启通知访问权限</string>
     <string name="open_settings">设置</string>
+    <string name="start_perception">启动感知</string>
     <string name="status_ok">通知访问：已授权，感知层工作中</string>
     <string name="status_missing">通知访问：未授权，感知层不工作——请先开启，否则无法感知播放</string>
     <string name="lock_screen_title">锁屏显示歌词</string>

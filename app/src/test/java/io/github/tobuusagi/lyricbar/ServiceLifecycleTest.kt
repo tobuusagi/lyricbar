@@ -17,6 +17,20 @@ class ServiceLifecycleTest {
     }
 
     @Test
+    fun `continuous playback refreshes the idle timer`() {
+        var now = 0L
+        val lc = ServiceLifecycle(clockMs = { now })
+        lc.onPlaybackActive()
+        // 29 minutes of playback: still running, then activity re-anchors.
+        now = 29 * 60 * 1000L
+        lc.onPlaybackActive()
+        // Another 29 minutes from the re-anchor: still must not stop.
+        now += 29 * 60 * 1000L
+        assertFalse(lc.onTick())
+        assertEquals(State.RUNNING_WINDOW_SHOWN, lc.state)
+    }
+
+    @Test
     fun `thirty minutes without active playback stops the service`() {
         var now = 0L
         val lc = ServiceLifecycle(clockMs = { now })
