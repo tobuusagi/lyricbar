@@ -1,21 +1,26 @@
 package io.github.tobuusagi.lyricbar
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
-import androidx.core.app.NotificationManagerCompat
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
 
 /**
- * First-run guide + persistent authorization status (§4.1).
- *
- * Notification access is a prerequisite for the whole perception layer: the
- * status row always shows the current state, and without authorization the
- * perception layer does not work — the app says so instead of dropping
- * lyrics silently.
+ * First-run guide: notification access is a prerequisite for the whole
+ * perception layer. Also requests media/audio permissions and hosts the
+ * manual perception entry point.
  */
 class MainActivity : AppCompatActivity() {
+
+    companion object {
+        private const val REQUEST_MEDIA = 1001
+    }
 
     private lateinit var statusView: TextView
     private lateinit var settings: SettingsRepository
@@ -26,27 +31,28 @@ class MainActivity : AppCompatActivity() {
         settings = SettingsRepository(this)
         watcher = SessionWatcher(this)
         AutoResumeHook.attach(this)
+        requestMediaPermission()
 
         statusView = TextView(this).apply { setPadding(32, 32, 32, 32) }
         val grantButton = Button(this).apply {
             text = getString(R.string.open_notification_access)
             setOnClickListener { LyricNotificationListener.openSettings(this@MainActivity) }
         }
-        val settingsButton = Button(this).apply {
-            text = getString(R.string.open_settings)
-            setOnClickListener {
-                startActivity(android.content.Intent(this@MainActivity, SettingsActivity::class.java))
-            }
-        }
         val startButton = Button(this).apply {
             text = getString(R.string.start_perception)
             setOnClickListener {
-                // Manual entry: same fixed ordering (window first, then service).
+                // Manual entry: window first, then the service.
                 PlaybackResumer.resume(
                     this@MainActivity,
                     OverlayHost.get(this@MainActivity),
                     settings,
                 )
+            }
+        }
+        val settingsButton = Button(this).apply {
+            text = getString(R.string.open_settings)
+            setOnClickListener {
+                startActivity(android.content.Intent(this@MainActivity, SettingsActivity::class.java))
             }
         }
         setContentView(LinearLayout(this).apply {
@@ -64,13 +70,24 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun refreshStatus() {
-        val sysGranted = NotificationManagerCompat.getEnabledListenerPackages(this)
+        val sysGranted = androidx.core.app.NotificationManagerCompat.getEnabledListenerPackages(this)
             .contains(packageName)
         val parsed = LyricNotificationListener.isAuthorized(this)
         statusView.text = if (sysGranted && parsed) {
             getString(R.string.status_ok)
         } else {
             getString(R.string.status_missing)
+        }
+    }
+
+    private fun requestMediaPermission() {
+        val perm = if (Build.VERSION.SDK_INT >= 33) {
+            Manifest.permission.READ_MEDIA_AUDIO
+        } else {
+            Manifest.permission.READ_EXTERNAL_STORAGE
+        }
+        if (ContextCompat.checkSelfPermission(this, perm) != PackageManager.PERMISSION_GRANTED) {
+            ActivityCompat.requestPermissions(this, arrayOf(perm), REQUEST_MEDIA)
         }
     }
 }

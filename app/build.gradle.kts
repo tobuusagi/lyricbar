@@ -5,14 +5,15 @@ plugins {
 
 android {
     namespace = "io.github.tobuusagi.lyricbar"
-    compileSdk = 34
+    // Tablet has platforms 35/36/37 (no 34): compile against 35, target stays 34.
+    compileSdk = 35
 
     defaultConfig {
         applicationId = "io.github.tobuusagi.lyricbar"
         minSdk = 28
         targetSdk = 34
-        versionCode = 1
-        versionName = "0.1.0-perception"
+        versionCode = 2
+        versionName = "0.2.0"
     }
 
     buildTypes {

@@ -7,21 +7,25 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.media.MediaMetadata
+import android.media.session.PlaybackState
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.SystemClock
+import io.github.tobuusagi.lyricbar.model.LyricSource
+import io.github.tobuusagi.lyricbar.model.ParsedLyrics
+import io.github.tobuusagi.lyricbar.render.WordLyricView
+import io.github.tobuusagi.lyricbar.source.LyricRepository
 
 /**
  * Perception foreground service (§5.6 option A: one silent minimized
  * notification; IMPORTANCE_LOW, no badge, removed when the service stops).
  *
- * foregroundServiceType=specialUse + PROPERTY_SPECIAL_USE_FGS_SUBTYPE are
- * declared in the manifest (targetSdk 34 requirement).
- *
- * Ordering is fixed: whoever resumes playback MUST show the window first and
- * only then start this service (see [PlaybackResumer]). This service also
- * drives the 30-minute idle stop via [ServiceLifecycle].
+ * Ticks every 500ms on the main thread but only computes position/line and
+ * posts to the view: all parsing and network run in [LyricRepository]'s
+ * background thread. Duration is never used (always 0 from the provider).
  */
 class LyricPerceptionService : Service() {
 
@@ -50,21 +54,19 @@ class LyricPerceptionService : Service() {
 
     private val lifecycle = ServiceLifecycle()
     private lateinit var overlay: OverlayWindow
+    private lateinit var wordView: WordLyricView
     private lateinit var settings: SettingsRepository
     private lateinit var watcher: SessionWatcher
+    private lateinit var repository: LyricRepository
+    private val tracker = PositionTracker { SystemClock.elapsedRealtime() }
+    private var currentLyrics: ParsedLyrics? = null
+    private var currentKey: String? = null
+    private var lastPlaying: Boolean? = null
     private val handler = Handler(Looper.getMainLooper())
     private val ticker = object : Runnable {
         override fun run() {
-            // fix-2: continuous playback must refresh the idle timer, or a
-            // long session would be stopped at 30 minutes despite being active.
-            if (watcher.playingSessions().isNotEmpty()) {
-                lifecycle.onPlaybackActive()
-            }
-            if (lifecycle.onTick()) {
-                stopSelf()
-                return
-            }
-            handler.postDelayed(this, 1000)
+            tick()
+            handler.postDelayed(this, 500)
         }
     }
 
@@ -73,10 +75,29 @@ class LyricPerceptionService : Service() {
     override fun onCreate() {
         super.onCreate()
         settings = SettingsRepository(this)
-        overlay = OverlayHost.get(this)
+        wordView = WordLyricView(this)
+        overlay = OverlayWindow(this, object : LyricRenderer {
+            override fun contentView() = wordView
+            override fun showPlaceholder(text: String) {
+                wordView.showLine(
+                    io.github.tobuusagi.lyricbar.model.LyricLine(text, 0L, null, emptyList()),
+                    0L,
+                )
+            }
+            override fun showLines(lines: List<io.github.tobuusagi.lyricbar.model.LyricLine>?, positionMs: Long) {
+                wordView.showLine(lines?.let { wordView.lineAt(it, positionMs) }, positionMs)
+            }
+            override fun clear() = wordView.showLine(null, 0L)
+        })
         watcher = SessionWatcher(this)
+        repository = LyricRepository(applicationContext)
         AutoResumeHook.attach(this)
     }
+
+    private fun fallbackLine(): String? =
+        LyricNotificationListener.lastFallbackLine?.takeIf {
+            SystemClock.elapsedRealtime() - it.second < 30_000
+        }?.first
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
@@ -84,8 +105,12 @@ class LyricPerceptionService : Service() {
             return START_NOT_STICKY
         }
         ensureChannel()
-        val notification = Notification.Builder(this, CHANNEL_ID)
-            .setContentTitle(getString(R.string.fgs_title))
+        val notification: Notification = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Notification.Builder(this, CHANNEL_ID)
+        } else {
+            @Suppress("DEPRECATION")
+            Notification.Builder(this)
+        }.setContentTitle(getString(R.string.fgs_title))
             .setContentText(getString(R.string.fgs_text))
             .setSmallIcon(android.R.drawable.ic_media_play)
             .setOngoing(true)
@@ -102,9 +127,73 @@ class LyricPerceptionService : Service() {
         }
         lifecycle.onPlaybackActive()
         handler.removeCallbacks(ticker)
-        handler.postDelayed(ticker, 1000)
+        handler.post(ticker)
         return START_STICKY
     }
+
+    private fun tick() {
+        val active = watcher.playingSessions()
+        if (active.isEmpty()) {
+            lifecycle.onNoActivePlayback()
+            if (lifecycle.onTick()) {
+                stopSelf()
+                return
+            }
+            overlay.hide()
+            return
+        }
+        val controller = active[0]
+        val metadata: MediaMetadata? = controller.metadata
+        val title = metadata?.getString(MediaMetadata.METADATA_KEY_TITLE).orEmpty()
+        val artist = metadata?.getString(MediaMetadata.METADATA_KEY_ARTIST).orEmpty()
+        val album = metadata?.getString(MediaMetadata.METADATA_KEY_ALBUM).orEmpty()
+        val identity = SongIdentity(title, artist, album)
+        val key = identity.matchKey()
+        val state = controller.playbackState
+        val playing = state?.state == PlaybackState.STATE_PLAYING
+        val rawPos = state?.position ?: 0L
+
+        if (key != currentKey) {
+            currentKey = key
+            currentLyrics = null
+            overlay.hide()
+            val uri = metadata?.getString(MediaMetadata.METADATA_KEY_MEDIA_URI)
+            val fallback = fallbackLine()
+            if (title.isNotBlank() || artist.isNotBlank()) {
+                repository.resolve(identity, uri, fallback, object : LyricRepository.Callback {
+                    override fun onResolved(lyrics: ParsedLyrics?) {
+                        if (key != currentKey) return
+                        currentLyrics = lyrics
+                        if (lyrics == null) {
+                            overlay.hide()
+                        } else {
+                            overlay.show(settings.showOnLockScreen)
+                        }
+                    }
+                })
+            }
+            tracker.reset(rawPos, playing)
+            lastPlaying = playing
+        } else {
+            // Seek / play-pause flips re-anchor immediately; drift is corrected per tick.
+            if (lastPlaying != playing || kotlin.math.abs(rawPos - tracker.currentPositionMs()) > 60_000) {
+                tracker.reset(rawPos, playing)
+            } else if (tracker.needsCorrection(rawPos)) {
+                tracker.correct(rawPos)
+            }
+            lastPlaying = playing
+        }
+
+        lifecycle.onPlaybackActive()
+        val lines = currentLyrics?.lines
+        if (lines.isNullOrEmpty()) return
+        overlay.show(settings.showOnLockScreen)
+        val pos = tracker.currentPositionMs()
+        val line = wordView.lineAt(lines, pos)
+        wordView.showLine(line, pos)
+    }
+
+    private fun voidGen(@Suppress("UNUSED_PARAMETER") gen: Long) = Unit
 
     /** Pause path: hide the window, keep the service (resume re-shows instantly). */
     fun onPlaybackPaused() {
@@ -112,7 +201,7 @@ class LyricPerceptionService : Service() {
         overlay.hide()
     }
 
-    /** Resume path used together with [PlaybackResumer]: window first. */
+    /** Resume path used with [PlaybackResumer]: window first, then start. */
     fun onPlaybackResumed() {
         lifecycle.onPlaybackActive()
         overlay.show(settings.showOnLockScreen)
@@ -122,12 +211,18 @@ class LyricPerceptionService : Service() {
         handler.removeCallbacks(ticker)
         lifecycle.onServiceStopped()
         overlay.hide()
+        currentLyrics = null
+        currentKey = null
+        repository.shutdown()
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
 
     override fun onDestroy() {
-        shutdown()
+        try {
+            shutdown()
+        } catch (_: Exception) {
+        }
         super.onDestroy()
     }
 

@@ -1,39 +1,32 @@
 package io.github.tobuusagi.lyricbar
 
 import android.content.Context
-import android.graphics.Color
-import android.view.Gravity
 import android.view.View
-import android.widget.FrameLayout
-import android.widget.TextView
+import io.github.tobuusagi.lyricbar.model.LyricLine
+import io.github.tobuusagi.lyricbar.render.WordLyricView
 
 /**
- * Placeholder renderer: fixed white text on a translucent backing, exactly the
- * §7 acceptance style (white + backing, readable on light/dark pages). Replaced
- * by the Lyricon LyricPlayerView binding once the parsing layer exists.
+ * Pre-parsing placeholder: white text on a backing. Used until the parsing
+ * layer resolves real lines; then the service swaps in [WordLyricView].
  */
 class PlaceholderLyricRenderer(context: Context) : LyricRenderer {
-    private val textView = TextView(context).apply {
-        setTextColor(Color.WHITE)
-        textSize = 15f
-        gravity = Gravity.CENTER
-        setBackgroundColor(0x99000000.toInt())
-        setPadding(24, 8, 24, 8)
-    }
-    private val root = FrameLayout(context).apply {
-        addView(textView, FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.MATCH_PARENT,
-            FrameLayout.LayoutParams.WRAP_CONTENT,
-        ))
-    }
+    private val view = WordLyricView(context)
 
-    override fun contentView(): View = root
+    override fun contentView(): View = view
 
     override fun showPlaceholder(text: String) {
-        textView.text = text
+        view.showLine(
+            LyricLine(text = text, beginMs = 0L, endMs = null, words = emptyList()),
+            0L,
+        )
+    }
+
+    override fun showLines(lines: List<LyricLine>?, positionMs: Long) {
+        val line = lines?.let { view.lineAt(it, positionMs) }
+        view.showLine(line, positionMs)
     }
 
     override fun clear() {
-        textView.text = ""
+        view.showLine(null, 0L)
     }
 }

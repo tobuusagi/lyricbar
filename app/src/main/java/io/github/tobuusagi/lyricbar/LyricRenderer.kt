@@ -1,21 +1,24 @@
 package io.github.tobuusagi.lyricbar
 
 import android.view.View
+import io.github.tobuusagi.lyricbar.model.LyricLine
 
 /**
- * Rendering contract for the overlay lyric line. The real implementation will
- * reuse the Lyricon LyricPlayerView (lyric/view); until the parsing layer
- * lands (gate F1), [PlaceholderLyricRenderer] holds the slot so the window
- * skeleton and lifecycle can ship and be tested now.
+ * Rendering contract for the overlay lyric strip.
  *
- * Deliberately display-only: no duration, no matching, no parsing here.
+ * Implementations: [io.github.tobuusagi.lyricbar.render.WordLyricView]
+ * (real rendering, self-drawn word highlight), [PlaceholderLyricRenderer]
+ * (pre-parsing placeholder).
  */
 interface LyricRenderer {
-    /** Attach the content view that [OverlayWindow] should show. */
+    /** Content view that [OverlayWindow] shows. */
     fun contentView(): View
 
-    /** Show a plain placeholder line (parsing layer not ready). */
+    /** Show a plain placeholder line (parsing layer not ready / resolving). */
     fun showPlaceholder(text: String)
+
+    /** Show parsed lines at the given position; null hides content. */
+    fun showLines(lines: List<LyricLine>?, positionMs: Long)
 
     /** Clear any shown content (track change / parse failure leaves no residue). */
     fun clear()
