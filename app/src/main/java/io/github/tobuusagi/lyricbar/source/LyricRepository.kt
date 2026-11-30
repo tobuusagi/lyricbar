@@ -139,50 +139,97 @@ class LyricRepository(
                 }
                 codes += if (eapi == null) "eapi=fail" else "eapi=ok"
             }
-            val songs = netease.search("${identity.title} ${identity.artist}".trim(), 20, eapi)
-            codes += "searchHttp=${netease.lastSearchHttp},cand=${songs.size}"
+            val queries = NeteasePicker.buildQueries(identity.title, identity.artist)
+            if (queries.isEmpty()) {
+                codes += "net=skip"
+                return null
+            }
+            val (songs, stats) = netease.searchMerged(queries, 20, eapi)
+            codes += "q=" + stats.joinToString(" ") { "${it.http}/${it.count}" } + ",cand=${songs.size}"
             if (songs.isEmpty()) {
                 codes += "net=nocand"
                 return null
             }
             val picked = NeteasePicker.rankAll(identity.title, identity.artist, songs)
             // Candidate dump: public title/artist metadata only, never URLs or keys.
-            songs.take(5).forEachIndexed { i, c ->
+            songs.take(8).forEachIndexed { i, c ->
                 android.util.Log.i(LyricDiag.TAG, "cand$i title=${c.title} artist=${c.artist}")
             }
-            var tried = 0
-            for (pick in picked.take(3)) {
-                tried++
-                val label = when {
-                    !pick.titleHit -> "fallback-low"
-                    pick.lowConfidence -> "official-low"
+            picked.firstOrNull()?.let {
+                codes += "pick=" + when {
+                    !it.titleHit -> "fallback-low"
+                    it.lowConfidence -> "official-low"
                     else -> "hit"
                 }
-                codes += "pick=$label"
-                val lyric = netease.lyrics(pick.candidate.id, eapi)
-                codes += "try$tried lyricHttp=${netease.lastLyricHttp}"
-                val yrc = lyric.yrc
-                if (!yrc.isNullOrBlank()) {
-                    val parsed = LrcParser.parse(yrc, LyricSource.ONLINE)
-                    if (parsed.lines.isNotEmpty() && parsed.lines.any { it.words.size > 1 }) {
-                        codes += "net=yrc"
-                        return parsed
-                    }
-                }
-                val lrc = lyric.lrc
-                if (!lrc.isNullOrBlank()) {
-                    val parsed = LrcParser.parse(lrc, LyricSource.ONLINE)
-                    if (parsed.lines.isNotEmpty()) {
-                        codes += "net=lrc"
-                        return parsed
-                    }
-                }
             }
-            codes += "net=empty tried=$tried"
+            val (found, tried) = firstPlayableLyrics(picked) { id ->
+                netease.lyrics(id, eapi)
+            }
+            tried.forEachIndexed { i, t ->
+                android.util.Log.i(LyricDiag.TAG, "try${i + 1} title=${t.title} artist=${t.artist} ${t.result}")
+                codes += "try${i + 1} ${t.result}"
+            }
+            if (found != null) {
+                codes += if (found.lines.any { it.words.size > 1 }) "net=yrc" else "net=lrc"
+                codes += "tried=${tried.size}/${picked.size}"
+                return found
+            }
+            codes += "net=empty tried=${tried.size}/${picked.size}"
             null
         } catch (_: Exception) {
             codes += "net=err"
             null
         }
     }
+}
+
+/** One lyric-fetch attempt outcome (public metadata only, no URLs or keys). */
+internal data class TriedOutcome(
+    val title: String,
+    val artist: String,
+    val result: String,
+)
+
+/**
+ * Walks ranked candidates in order and returns the first one whose lyrics are
+ * non-empty (0.2.4): an empty/blank lyric body never counts — the pool moves
+ * on to the next candidate at once. Pure and unit-testable; callers log.
+ *
+ * @param fetch lyric payload by song id; throwing counts as a failed attempt.
+ * @return the parsed lyrics (or null) plus one outcome per attempted candidate.
+ */
+internal fun firstPlayableLyrics(
+    ranked: List<PickResult>,
+    fetch: (String) -> NeteaseClient.LyricResult,
+): Pair<ParsedLyrics?, List<TriedOutcome>> {
+    val tried = mutableListOf<TriedOutcome>()
+    for (pick in ranked) {
+        val lyric = try {
+            fetch(pick.candidate.id)
+        } catch (_: Exception) {
+            null
+        }
+        if (lyric == null) {
+            tried += TriedOutcome(pick.candidate.title, pick.candidate.artist, "fetch=fail")
+            continue
+        }
+        val yrc = lyric.yrc
+        if (!yrc.isNullOrBlank()) {
+            val parsed = LrcParser.parse(yrc, LyricSource.ONLINE)
+            if (parsed.lines.isNotEmpty() && parsed.lines.any { it.words.size > 1 }) {
+                tried += TriedOutcome(pick.candidate.title, pick.candidate.artist, "yrc:${parsed.lines.size}")
+                return parsed to tried
+            }
+        }
+        val lrc = lyric.lrc
+        if (!lrc.isNullOrBlank()) {
+            val parsed = LrcParser.parse(lrc, LyricSource.ONLINE)
+            if (parsed.lines.isNotEmpty()) {
+                tried += TriedOutcome(pick.candidate.title, pick.candidate.artist, "lrc:${parsed.lines.size}")
+                return parsed to tried
+            }
+        }
+        tried += TriedOutcome(pick.candidate.title, pick.candidate.artist, "empty")
+    }
+    return null to tried
 }
