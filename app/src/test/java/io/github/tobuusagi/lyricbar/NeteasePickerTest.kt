@@ -21,9 +21,19 @@ class NeteasePickerTest {
     }
 
     @Test
-    fun `mismatched title returns null instead of guessing`() {
+    fun `punctuation fullwidth and spaces are ignored in titles`() {
+        // 「明天，你好」与「明天你好」视为同题；单候选也取官方并标 low。
+        val list = listOf(cand("1", "明天你好", "牛奶咖啡"))
+        val result = NeteasePicker.pickDetailed("明天，你好", "缇宝AI", list)
+        assertNotNull(result)
+        assertEquals("1", result!!.candidate.id)
+        assertTrue(result.lowConfidence)
+    }
+
+    @Test
+    fun `mismatched title still returns null`() {
         val list = listOf(cand("1", "白鸟过河滩"), cand("2", "来春打马"))
-        assertNull(NeteasePicker.pick("告死鸟", "ilem", list))
+        assertNull(NeteasePicker.pick("告死鸟!", "ilem", list))
     }
 
     @Test

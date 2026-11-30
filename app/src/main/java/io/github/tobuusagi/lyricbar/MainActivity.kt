@@ -4,6 +4,8 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -26,6 +28,13 @@ class MainActivity : AppCompatActivity() {
     private lateinit var parseStatusView: TextView
     private lateinit var settings: SettingsRepository
     private lateinit var watcher: SessionWatcher
+    private val uiHandler = Handler(Looper.getMainLooper())
+    private val statusTicker = object : Runnable {
+        override fun run() {
+            refreshStatus()
+            uiHandler.postDelayed(this, 1000)
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -70,6 +79,13 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         refreshStatus()
+        uiHandler.removeCallbacks(statusTicker)
+        uiHandler.post(statusTicker)
+    }
+
+    override fun onPause() {
+        uiHandler.removeCallbacks(statusTicker)
+        super.onPause()
     }
 
     private fun refreshStatus() {

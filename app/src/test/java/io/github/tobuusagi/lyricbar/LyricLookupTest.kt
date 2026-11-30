@@ -45,4 +45,15 @@ class LyricLookupTest {
         assertEquals("第二行", WordLyricView.lookupLine(parsed.lines, 242_000)?.text)
         assertEquals("第三行", WordLyricView.lookupLine(parsed.lines, 250_000)?.text)
     }
+
+    @Test
+    fun `credits headers flow by timestamp without sticking`() {
+        // 作词/作曲头部行按时间戳正常走，过了进正文，绝不卡在头部行。
+        val parsed = LrcParser.parse(
+            "[00:02.00]作词 : 王可鑫 Eli.W\n[00:05.00]作曲 : 王可鑫 Eli.W\n[00:30.00]正文第一句\n",
+        )
+        assertEquals("作词 : 王可鑫 Eli.W", WordLyricView.lookupLine(parsed.lines, 3_000)?.text)
+        assertEquals("作曲 : 王可鑫 Eli.W", WordLyricView.lookupLine(parsed.lines, 10_000)?.text)
+        assertEquals("正文第一句", WordLyricView.lookupLine(parsed.lines, 35_000)?.text)
+    }
 }

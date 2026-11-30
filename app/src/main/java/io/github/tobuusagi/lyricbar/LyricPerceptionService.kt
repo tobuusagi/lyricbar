@@ -132,6 +132,9 @@ class LyricPerceptionService : Service() {
         return START_STICKY
     }
 
+    private val gate = ResolveGate()
+    private var lastRawPos: Long? = null
+
     private fun tick() {
         val controllers = watcher.playingSessions()
         val coneplayer = controllers.filter { controller ->
@@ -147,54 +150,75 @@ class LyricPerceptionService : Service() {
                 return
             }
             overlay.hide()
+            LyricDiag.reset()
             return
         }
         val controller = coneplayer[0]
-        Log.i(LyricDiag.TAG, "session pkg=${controller.packageName}")
+        val pkg = controller.packageName
+        Log.i(LyricDiag.TAG, "session pkg=$pkg")
         val metadata: MediaMetadata? = controller.metadata
-        val title = metadata?.getString(MediaMetadata.METADATA_KEY_TITLE).orEmpty()
-        val artist = metadata?.getString(MediaMetadata.METADATA_KEY_ARTIST).orEmpty()
+        var title = metadata?.getString(MediaMetadata.METADATA_KEY_TITLE).orEmpty()
+        var artist = metadata?.getString(MediaMetadata.METADATA_KEY_ARTIST).orEmpty()
         val album = metadata?.getString(MediaMetadata.METADATA_KEY_ALBUM).orEmpty()
+        var metaSource = "session"
+        if (title.isBlank() && artist.isBlank()) {
+            // Session carries no identity (T1): fall back to notification metadata.
+            LyricNotificationListener.lastMeta?.takeIf { it.packageName == pkg }?.let {
+                title = it.title
+                artist = it.artist
+                metaSource = "notify"
+            }
+        }
         val identity = SongIdentity(title, artist, album)
         val key = identity.matchKey()
         val state = controller.playbackState
         val playing = state?.state == PlaybackState.STATE_PLAYING
         val rawPos = state?.position ?: 0L
+        val now = SystemClock.elapsedRealtime()
 
         if (key != currentKey) {
             currentKey = key
             currentLyrics = null
+            lastRawPos = null
+            gate.reset()
             overlay.hide()
+            wordView.showLine(null, 0L)
             val uri = metadata?.getString(MediaMetadata.METADATA_KEY_MEDIA_URI)
             val fallback = fallbackLine()
             if (title.isNotBlank() || artist.isNotBlank()) {
-                repository.resolve(
-                    identity, uri, fallback, controller.packageName,
-                    object : LyricRepository.Callback {
-                        override fun onResolved(lyrics: ParsedLyrics?, status: String) {
-                            if (key != currentKey) return
-                            currentLyrics = lyrics
-                            Log.i(
-                                LyricDiag.TAG,
-                                "resolved lines=${lyrics?.lines?.size ?: 0} $status",
-                            )
-                            if (lyrics == null) {
-                                overlay.hide()
-                            } else {
-                                overlay.show(settings.showOnLockScreen)
-                            }
-                        }
-                    },
-                )
+                Log.i(LyricDiag.TAG, "identity meta=$metaSource title=$title artist=$artist")
+                resolveNow(identity, uri, fallback, pkg, key)
+            } else {
+                Log.i(LyricDiag.TAG, "identity empty, waiting for metadata")
             }
             tracker.reset(rawPos, playing)
             lastPlaying = playing
         } else {
-            // Seek / play-pause flips re-anchor immediately; drift is corrected per tick.
-            if (lastPlaying != playing || kotlin.math.abs(rawPos - tracker.currentPositionMs()) > 60_000) {
-                tracker.reset(rawPos, playing)
-            } else if (tracker.needsCorrection(rawPos)) {
-                tracker.correct(rawPos)
+            // Pause→play re-anchors immediately onto the live position.
+            if (lastPlaying == false && playing) {
+                tracker.reset(rawPos, true)
+                lastRawPos = rawPos
+            } else if (adoptSample(rawPos, lastRawPos)) {
+                lastRawPos = rawPos
+                // Seek jumps re-anchor; small drift is corrected per tick.
+                if (kotlin.math.abs(rawPos - tracker.currentPositionMs()) > 60_000) {
+                    tracker.reset(rawPos, playing)
+                } else if (tracker.needsCorrection(rawPos)) {
+                    tracker.correct(rawPos)
+                }
+            }
+            // Same track, still nothing: play events and cooldown retries
+            // re-trigger resolve — a failure never shorts the track forever.
+            val hasLyrics = !currentLyrics?.lines.isNullOrEmpty()
+            if (gate.shouldResolve(playing, hasLyrics, now)) {
+                if (title.isNotBlank() || artist.isNotBlank()) {
+                    Log.i(LyricDiag.TAG, "retry resolve meta=$metaSource title=$title")
+                    resolveNow(
+                        identity,
+                        metadata?.getString(MediaMetadata.METADATA_KEY_MEDIA_URI),
+                        fallbackLine(), pkg, key,
+                    )
+                }
             }
             lastPlaying = playing
         }
@@ -205,7 +229,38 @@ class LyricPerceptionService : Service() {
         overlay.show(settings.showOnLockScreen)
         val pos = tracker.currentPositionMs()
         val line = wordView.lineAt(lines, pos)
+        // Unconditional redraw: the line must follow the position every tick.
         wordView.showLine(line, pos)
+        val idx = line?.let { lines.indexOf(it) } ?: -1
+        LyricDiag.update(" | ${idx + 1}/${lines.size} ${LyricDiag.formatMs(pos)}")
+    }
+
+    private fun resolveNow(
+        identity: SongIdentity,
+        uri: String?,
+        fallback: String?,
+        pkg: String,
+        key: String,
+    ) {
+        repository.resolve(
+            identity, uri, fallback, pkg,
+            object : LyricRepository.Callback {
+                override fun onResolved(lyrics: ParsedLyrics?, status: String) {
+                    if (key != currentKey) return
+                    currentLyrics = lyrics
+                    gate.onResolved(lyrics != null, SystemClock.elapsedRealtime())
+                    Log.i(
+                        LyricDiag.TAG,
+                        "resolved lines=${lyrics?.lines?.size ?: 0} $status",
+                    )
+                    if (lyrics == null) {
+                        overlay.hide()
+                    } else {
+                        overlay.show(settings.showOnLockScreen)
+                    }
+                }
+            },
+        )
     }
 
     private fun voidGen(@Suppress("UNUSED_PARAMETER") gen: Long) = Unit

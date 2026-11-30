@@ -33,6 +33,12 @@ class LyricNotificationListener : NotificationListenerService() {
         fun onCurrentLineFallback(packageName: String, line: String)
     }
 
+    data class PlayerMeta(
+        val packageName: String,
+        val title: String,
+        val artist: String,
+    )
+
     var listener: Listener? = null
 
     override fun onListenerConnected() {
@@ -49,6 +55,8 @@ class LyricNotificationListener : NotificationListenerService() {
             ?: extras.getCharSequence("android.subText")?.toString()
         val textLines = extras.getCharSequenceArray("android.textLines")
         if (!title.isNullOrBlank() || !artist.isNullOrBlank()) {
+            lastMeta = PlayerMeta(sbn.packageName, title.orEmpty(), artist.orEmpty())
+            Log.i(LyricDiag.TAG, "meta pkg=${sbn.packageName} title=$title artist=$artist")
             listener?.onPlayerMeta(sbn.packageName, title, artist)
         }
         // Fallback hook only: a notification body that already is the current
@@ -82,6 +90,13 @@ class LyricNotificationListener : NotificationListenerService() {
         /** Latest notification fallback line + arrival time (service fallback path). */
         @Volatile
         var lastFallbackLine: Pair<String, Long>? = null
+
+        /**
+         * Latest player metadata seen on a notification (identity fallback when
+         * the media session carries no title/artist).
+         */
+        @Volatile
+        var lastMeta: PlayerMeta? = null
 
         private const val SEP = ":"
 

@@ -16,8 +16,30 @@ object LyricDiag {
     var lastStatusLine: String = "idle"
         private set
 
+    @Volatile
+    private var baseLine: String = "idle"
+
     fun report(statusLine: String) {
+        baseLine = statusLine
         lastStatusLine = statusLine
         Log.i(TAG, statusLine)
+    }
+
+    /** Per-tick line refresh: updates the display without spamming logcat. */
+    fun update(extra: String) {
+        lastStatusLine = "$baseLine$extra"
+    }
+
+    fun reset() {
+        baseLine = "idle"
+        lastStatusLine = "idle"
+    }
+
+    /** mm:ss for the status line; pure and unit-tested. */
+    fun formatMs(positionMs: Long): String {
+        val totalSeconds = (positionMs.coerceAtLeast(0L) / 1000).toInt()
+        val mm = totalSeconds / 60
+        val ss = totalSeconds % 60
+        return "%d:%02d".format(mm, ss)
     }
 }

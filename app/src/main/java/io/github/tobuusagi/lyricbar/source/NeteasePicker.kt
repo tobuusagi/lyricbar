@@ -23,16 +23,23 @@ data class PickResult(
  * - Same-title ties: prefer a singer match, then the official (unsuffixed) version.
  */
 object NeteasePicker {
+    // Longer tokens first: "dj版" must be stripped before "dj" (else "版" is left over).
     private val VARIANT_TOKENS = listOf(
-        "live", "remix", "伴奏", "伴唱", "dj", "dj版", "混音", "现场",
-        "翻唱", "翻唱版", "cover", "ai翻唱",
+        "翻唱版", "ai翻唱", "dj版", "live", "remix", "伴奏", "伴唱", "dj",
+        "混音", "现场", "翻唱", "cover",
     )
 
-    fun normalize(s: String): String {
+    /** Full-width → half-width, trim, lowercase; punctuation kept. */
+    private fun fold(s: String): String {
         val half = s.map { c ->
             if (c in '\uFF01'..'\uFF5E') (c.code - 0xFEE0).toChar() else c
         }.joinToString("")
         return half.trim().lowercase()
+    }
+
+    fun normalize(s: String): String {
+        // Drop all punctuation/symbols/separators so 「明天，你好」 == 「明天你好」.
+        return fold(s).replace(Regex("[\\p{P}\\p{Z}\\p{S}]+"), "")
     }
 
     /** True when the query itself is asking for a variant version. */
@@ -61,11 +68,12 @@ object NeteasePicker {
     /**
      * Core title: bracketed performer/version segments ("(缇宝AI翻唱)", "[Live]")
      * carry no title identity, so they are dropped before title matching.
-     * Bare-word titles keep the old stripVariant path as well.
+     * Brackets are stripped before punctuation removal, or their content
+     * would leak into the core title.
      */
     fun coreTitle(s: String): String {
-        val t = normalize(s).replace(Regex("[\\(（\\[].*?[\\)）\\]]"), " ")
-        return t.replace(Regex("\\s+"), " ").trim()
+        val noBracket = fold(s).replace(Regex("[\\(（\\[].*?[\\)）\\]]"), " ")
+        return noBracket.replace(Regex("[\\p{P}\\p{Z}\\p{S}]+"), "").trim()
     }
 
     /**
