@@ -237,6 +237,47 @@ class NeteaseClient(
     }
 
     private fun get(url: String): String = netGet(url, userAgent)
+
+    /** Per-query stats for diagnostics: HTTP code + candidate count. */
+    data class QueryStat(val http: Int, val count: Int)
+
+    /**
+     * Multi-query merged search (0.2.4): runs each query (EAPI first, cloud
+     * fallback each) and merges candidates deduped by song id, keeping the
+     * first-seen order.
+     */
+    fun searchMerged(queries: List<String>, limit: Int = 20, eapi: EapiSession? = null): Pair<List<SongCandidate>, List<QueryStat>> {
+        val parts = mutableListOf<List<SongCandidate>>()
+        val stats = mutableListOf<QueryStat>()
+        for (q in queries) {
+            val found = try {
+                if (eapi != null) {
+                    val viaEapi = searchEapi(q, limit, eapi)
+                    if (viaEapi.isNotEmpty()) viaEapi else searchCloud(q, limit)
+                } else {
+                    searchCloud(q, limit)
+                }
+            } catch (_: Exception) {
+                lastSearchHttp = -1
+                emptyList()
+            }
+            stats += QueryStat(lastSearchHttp, found.size)
+            parts += found
+        }
+        return mergeDedup(parts) to stats
+    }
+}
+
+/** Merge candidate lists deduped by song id, keeping first-seen order. */
+fun mergeDedup(lists: List<List<SongCandidate>>): List<SongCandidate> {
+    val seen = LinkedHashSet<String>()
+    val out = mutableListOf<SongCandidate>()
+    for (list in lists) {
+        for (c in list) {
+            if (c.id.isNotEmpty() && seen.add(c.id)) out += c
+        }
+    }
+    return out
 }
 
 private fun netGet(url: String, userAgent: String): String {

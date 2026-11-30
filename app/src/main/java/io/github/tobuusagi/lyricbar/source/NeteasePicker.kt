@@ -79,6 +79,26 @@ object NeteasePicker {
     }
 
     /**
+     * Query variants for one resolve round (0.2.4): full "title artist",
+     * pure-title (brackets/【】/dash extras stripped) + artist, and pure title
+     * alone — so an official/hot version gets a chance to enter the pool even
+     * when the sounding title carries AI-cover dressing.
+     */
+    fun buildQueries(title: String, artist: String): List<String> {
+        val t = title.trim()
+        if (t.isEmpty()) return emptyList()
+        val a = artist.trim()
+        val out = mutableListOf<String>()
+        "$t $a".trim().takeIf { it.isNotEmpty() }?.let { if (it !in out) out += it }
+        val pure = coreTitle(t)
+        if (pure.isNotEmpty()) {
+            "$pure $a".trim().takeIf { it.isNotEmpty() }?.let { if (it !in out) out += it }
+            if (pure !in out) out += pure
+        }
+        return out
+    }
+
+    /**
      * @return the chosen candidate, or null only when there is nothing to choose.
      */
     fun pick(queryTitle: String, queryArtist: String, candidates: List<SongCandidate>): SongCandidate? =

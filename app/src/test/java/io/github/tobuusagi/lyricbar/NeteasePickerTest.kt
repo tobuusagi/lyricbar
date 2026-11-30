@@ -61,6 +61,16 @@ class NeteasePickerTest {
     }
 
     @Test
+    fun `buildQueries covers full pure and pure alone`() {
+        val qs = NeteasePicker.buildQueries("明天，你好（翻唱：缇宝AI）", "缇宝AI")
+        assertEquals(3, qs.size)
+        assertTrue(qs[0].contains("缇宝AI"))
+        assertEquals("明天你好", qs[2])
+        val plain = NeteasePicker.buildQueries("告死鸟", "ilem")
+        assertEquals(listOf("告死鸟 ilem", "告死鸟"), plain)
+    }
+
+    @Test
     fun `live remix伴奏 and DJ are demoted unless requested`() {
         val list = listOf(
             cand("1", "飞松 (Live)"),
