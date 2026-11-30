@@ -31,9 +31,33 @@ class NeteasePickerTest {
     }
 
     @Test
-    fun `mismatched title still returns null`() {
+    fun `total mismatch still picks fallback low instead of abandoning`() {
+        // 0.2.3 hard recall rule: nomatch only for zero candidates.
         val list = listOf(cand("1", "白鸟过河滩"), cand("2", "来春打马"))
-        assertNull(NeteasePicker.pick("告死鸟!", "ilem", list))
+        val result = NeteasePicker.pickDetailed("告死鸟!", "ilem", list)
+        assertNotNull(result)
+        assertTrue(result!!.lowConfidence)
+        assertFalse(result.titleHit)
+    }
+
+    @Test
+    fun `real shape single candidate with bracket suffix must be picked`() {
+        // 真实形态：NetEase 对《明天，你好》只回 1 条且标题带括号附加词。
+        val list = listOf(cand("1", "明天，你好（翻唱：缇宝AI）", "牛奶咖啡"))
+        val result = NeteasePicker.pickDetailed("明天，你好", "缇宝AI", list)
+        assertNotNull(result)
+        assertEquals("1", result!!.candidate.id)
+        assertTrue(result.titleHit)
+    }
+
+    @Test
+    fun `dash suffixed extras do not block the title hit`() {
+        val list = listOf(cand("1", "明天，你好 - 电视剧主题曲", "牛奶咖啡"))
+        val result = NeteasePicker.pickDetailed("明天，你好", "缇宝AI", list)
+        assertNotNull(result)
+        assertEquals("1", result!!.candidate.id)
+        assertTrue(result.titleHit)
+        assertTrue(result.lowConfidence)
     }
 
     @Test

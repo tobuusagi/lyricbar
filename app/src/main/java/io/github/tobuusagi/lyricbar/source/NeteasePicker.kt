@@ -8,10 +8,11 @@ data class SongCandidate(
     val album: String = "",
 )
 
-/** Pick outcome: the chosen candidate plus whether the singer match was weak. */
+/** Pick outcome: the chosen candidate plus confidence flags. */
 data class PickResult(
     val candidate: SongCandidate,
     val lowConfidence: Boolean,
+    val titleHit: Boolean = true,
 )
 
 /**
@@ -67,31 +68,40 @@ object NeteasePicker {
 
     /**
      * Core title: bracketed performer/version segments ("(缇宝AI翻唱)", "[Live]")
-     * carry no title identity, so they are dropped before title matching.
-     * Brackets are stripped before punctuation removal, or their content
-     * would leak into the core title.
+     * and dash-suffixed extras ("- 电视剧…主题曲") carry no title identity,
+     * so they are dropped before title matching. Brackets are stripped before
+     * punctuation removal, or their content would leak into the core title.
      */
     fun coreTitle(s: String): String {
         val noBracket = fold(s).replace(Regex("[\\(（\\[].*?[\\)）\\]]"), " ")
-        return noBracket.replace(Regex("[\\p{P}\\p{Z}\\p{S}]+"), "").trim()
+        val noSuffix = noBracket.split('-', '–', '—', '~', '/', '|').firstOrNull().orEmpty()
+        return noSuffix.replace(Regex("[\\p{P}\\p{Z}\\p{S}]+"), "").trim()
     }
 
     /**
-     * @return the chosen candidate, or null when nothing matches well enough.
+     * @return the chosen candidate, or null only when there is nothing to choose.
      */
     fun pick(queryTitle: String, queryArtist: String, candidates: List<SongCandidate>): SongCandidate? =
         pickDetailed(queryTitle, queryArtist, candidates)?.candidate
 
     /**
-     * Title-first picking (0.2.1): a normalized core-title hit never gives up.
-     * An artist miss no longer abandons the search — the official/standard
-     * version wins and is flagged [PickResult.lowConfidence]. Only a core-title
-     * mismatch (or zero candidates) returns null; 宁缺勿错 still guards the title.
+     * Title-first picking with the hard recall rule (0.2.3); see [rankAll].
      */
-    fun pickDetailed(queryTitle: String, queryArtist: String, candidates: List<SongCandidate>): PickResult? {
+    fun pickDetailed(queryTitle: String, queryArtist: String, candidates: List<SongCandidate>): PickResult? =
+        rankAll(queryTitle, queryArtist, candidates).firstOrNull()
+
+    /**
+     * Full ranked list with the hard recall rule (0.2.3): whenever the search
+     * returned candidates, one of them MUST be chosen. Variant marks only
+     * demote in ranking, never discard; a title miss falls back to the
+     * best-ranked candidate flagged low confidence. Empty only for zero
+     * candidates (or a blank query).
+     */
+    fun rankAll(queryTitle: String, queryArtist: String, candidates: List<SongCandidate>): List<PickResult> {
+        if (candidates.isEmpty()) return emptyList()
         val qt = normalize(queryTitle)
         val qa = normalize(queryArtist)
-        if (qt.isEmpty()) return null
+        if (qt.isEmpty()) return emptyList()
         val coreQuery = coreTitle(queryTitle).ifEmpty { qt }
         val strippedQuery = stripVariant(queryTitle).ifEmpty { qt }
         val exact = candidates.filter { c ->
@@ -99,20 +109,26 @@ object NeteasePicker {
             coreTitle(c.title).ifEmpty { ct } == coreQuery ||
                 stripVariant(c.title).ifEmpty { ct } == strippedQuery
         }
-        if (exact.isEmpty()) return null
+        val pool = exact.ifEmpty { candidates }
+        val titleHit = exact.isNotEmpty()
         val wantVariant = queryWantsVariant(queryTitle)
         // Priority: singer match first; variant versions demoted unless the
         // query itself asks for one; then the plain official version.
-        val ranked = exact.sortedWith(
+        val ranked = pool.sortedWith(
             compareByDescending<SongCandidate> { artistOverlaps(normalize(it.artist), qa) }
                 .thenBy { if (!wantVariant && isVariantTitle(it.title)) 1 else 0 }
                 // Tie-break: prefer the plain official version, unless the query
                 // explicitly asks for a variant (then prefer the variant).
                 .thenBy { if (wantVariant != isVariantTitle(it.title)) 1 else 0 },
         )
-        val best = ranked.firstOrNull() ?: return null
-        val singerHit = qa.isNotEmpty() && artistOverlaps(normalize(best.artist), qa)
-        return PickResult(best, lowConfidence = qa.isNotEmpty() && !singerHit)
+        return ranked.map { c ->
+            val singerHit = qa.isNotEmpty() && artistOverlaps(normalize(c.artist), qa)
+            PickResult(
+                c,
+                lowConfidence = !titleHit || (qa.isNotEmpty() && !singerHit),
+                titleHit = titleHit,
+            )
+        }
     }
 
     private fun artistOverlaps(candidateArtist: String, queryArtist: String): Boolean =

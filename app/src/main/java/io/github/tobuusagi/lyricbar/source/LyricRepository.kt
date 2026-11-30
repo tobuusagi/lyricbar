@@ -145,31 +145,40 @@ class LyricRepository(
                 codes += "net=nocand"
                 return null
             }
-            val picked = NeteasePicker.pickDetailed(identity.title, identity.artist, songs)
-            if (picked == null) {
-                codes += "net=nomatch"
-                return null
+            val picked = NeteasePicker.rankAll(identity.title, identity.artist, songs)
+            // Candidate dump: public title/artist metadata only, never URLs or keys.
+            songs.take(5).forEachIndexed { i, c ->
+                android.util.Log.i(LyricDiag.TAG, "cand$i title=${c.title} artist=${c.artist}")
             }
-            codes += if (picked.lowConfidence) "pick=official-low" else "pick=hit"
-            val lyric = netease.lyrics(picked.candidate.id, eapi)
-            codes += "lyricHttp=${netease.lastLyricHttp}"
-            val yrc = lyric.yrc
-            if (!yrc.isNullOrBlank()) {
-                val parsed = LrcParser.parse(yrc, LyricSource.ONLINE)
-                if (parsed.lines.isNotEmpty() && parsed.lines.any { it.words.size > 1 }) {
-                    codes += "net=yrc"
-                    return parsed
+            var tried = 0
+            for (pick in picked.take(3)) {
+                tried++
+                val label = when {
+                    !pick.titleHit -> "fallback-low"
+                    pick.lowConfidence -> "official-low"
+                    else -> "hit"
+                }
+                codes += "pick=$label"
+                val lyric = netease.lyrics(pick.candidate.id, eapi)
+                codes += "try$tried lyricHttp=${netease.lastLyricHttp}"
+                val yrc = lyric.yrc
+                if (!yrc.isNullOrBlank()) {
+                    val parsed = LrcParser.parse(yrc, LyricSource.ONLINE)
+                    if (parsed.lines.isNotEmpty() && parsed.lines.any { it.words.size > 1 }) {
+                        codes += "net=yrc"
+                        return parsed
+                    }
+                }
+                val lrc = lyric.lrc
+                if (!lrc.isNullOrBlank()) {
+                    val parsed = LrcParser.parse(lrc, LyricSource.ONLINE)
+                    if (parsed.lines.isNotEmpty()) {
+                        codes += "net=lrc"
+                        return parsed
+                    }
                 }
             }
-            val lrc = lyric.lrc
-            if (!lrc.isNullOrBlank()) {
-                val parsed = LrcParser.parse(lrc, LyricSource.ONLINE)
-                if (parsed.lines.isNotEmpty()) {
-                    codes += "net=lrc"
-                    return parsed
-                }
-            }
-            codes += "net=empty"
+            codes += "net=empty tried=$tried"
             null
         } catch (_: Exception) {
             codes += "net=err"
