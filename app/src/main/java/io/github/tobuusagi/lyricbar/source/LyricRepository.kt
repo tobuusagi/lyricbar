@@ -5,6 +5,7 @@ import android.os.Handler
 import android.os.Looper
 import io.github.tobuusagi.lyricbar.LyricDiag
 import io.github.tobuusagi.lyricbar.SongIdentity
+import io.github.tobuusagi.lyricbar.model.LyricLine
 import io.github.tobuusagi.lyricbar.model.LyricSource
 import io.github.tobuusagi.lyricbar.model.ParsedLyrics
 import io.github.tobuusagi.lyricbar.parse.LrcParser
@@ -166,7 +167,7 @@ class LyricRepository(
                 netease.lyrics(id, eapi)
             }
             tried.forEachIndexed { i, t ->
-                android.util.Log.i(LyricDiag.TAG, "try${i + 1} title=${t.title} artist=${t.artist} ${t.result}")
+                android.util.Log.i(LyricDiag.TAG, "try${i + 1} title=${t.title} artist=${t.artist} ${t.result} eff=${t.effective}")
                 codes += "try${i + 1} ${t.result}"
             }
             if (found != null) {
@@ -188,12 +189,35 @@ internal data class TriedOutcome(
     val title: String,
     val artist: String,
     val result: String,
+    val effective: Int = 0,
 )
 
+/** Placeholder lyrics that never count as sung content (0.2.5). */
+private val PLACEHOLDER_TOKENS = listOf("纯音乐请欣赏", "纯音乐", "请欣赏")
+
+internal fun isPlaceholderLine(text: String): Boolean {
+    val n = NeteasePicker.normalize(text)
+    return n.isNotEmpty() && PLACEHOLDER_TOKENS.any { n.contains(it) }
+}
+
 /**
- * Walks ranked candidates in order and returns the first one whose lyrics are
- * non-empty (0.2.4): an empty/blank lyric body never counts — the pool moves
- * on to the next candidate at once. Pure and unit-testable; callers log.
+ * Effective sung lines: drops blanks, pure-punctuation lines and placeholder
+ * lines. Credits headers (作词/作曲/…) are normal content and stay.
+ */
+internal fun effectiveLyricLines(lines: List<LyricLine>): List<LyricLine> =
+    lines.filter { l ->
+        val t = l.text.trim()
+        t.isNotEmpty() &&
+            NeteasePicker.normalize(t).isNotEmpty() &&
+            !isPlaceholderLine(t)
+    }
+
+/**
+ * Walks ranked candidates in order and returns the first one with real sung
+ * content (0.2.5): an empty/blank lyric body, a placeholder-only body, or a
+ * single effective line never counts — the pool moves on to the next
+ * candidate at once. Credits headers are normal content; only a
+ * wholly-placeholder or single-line piece is skipped. Pure and unit-testable.
  *
  * @param fetch lyric payload by song id; throwing counts as a failed attempt.
  * @return the parsed lyrics (or null) plus one outcome per attempted candidate.
@@ -213,23 +237,38 @@ internal fun firstPlayableLyrics(
             tried += TriedOutcome(pick.candidate.title, pick.candidate.artist, "fetch=fail")
             continue
         }
+        var parsed: ParsedLyrics? = null
+        var kind = ""
         val yrc = lyric.yrc
         if (!yrc.isNullOrBlank()) {
-            val parsed = LrcParser.parse(yrc, LyricSource.ONLINE)
-            if (parsed.lines.isNotEmpty() && parsed.lines.any { it.words.size > 1 }) {
-                tried += TriedOutcome(pick.candidate.title, pick.candidate.artist, "yrc:${parsed.lines.size}")
-                return parsed to tried
+            val p = LrcParser.parse(yrc, LyricSource.ONLINE)
+            if (p.lines.isNotEmpty() && p.lines.any { it.words.size > 1 }) {
+                parsed = p
+                kind = "yrc"
             }
         }
-        val lrc = lyric.lrc
-        if (!lrc.isNullOrBlank()) {
-            val parsed = LrcParser.parse(lrc, LyricSource.ONLINE)
-            if (parsed.lines.isNotEmpty()) {
-                tried += TriedOutcome(pick.candidate.title, pick.candidate.artist, "lrc:${parsed.lines.size}")
-                return parsed to tried
+        if (parsed == null) {
+            val lrc = lyric.lrc
+            if (!lrc.isNullOrBlank()) {
+                val p = LrcParser.parse(lrc, LyricSource.ONLINE)
+                if (p.lines.isNotEmpty()) {
+                    parsed = p
+                    kind = "lrc"
+                }
             }
         }
-        tried += TriedOutcome(pick.candidate.title, pick.candidate.artist, "empty")
+        if (parsed == null) {
+            tried += TriedOutcome(pick.candidate.title, pick.candidate.artist, "empty")
+            continue
+        }
+        val eff = effectiveLyricLines(parsed.lines)
+        if (eff.size < 2) {
+            val reason = if (eff.isEmpty()) "placeholder" else "one-line"
+            tried += TriedOutcome(pick.candidate.title, pick.candidate.artist, reason, eff.size)
+            continue
+        }
+        tried += TriedOutcome(pick.candidate.title, pick.candidate.artist, "$kind:${parsed.lines.size}", eff.size)
+        return parsed to tried
     }
     return null to tried
 }
