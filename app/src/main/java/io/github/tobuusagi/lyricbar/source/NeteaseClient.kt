@@ -19,38 +19,99 @@ import org.json.JSONObject
  * executor ([LyricRepository] does).
  */
 class NeteaseClient(
-    private val userAgent: String = "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
+    private val userAgent: String = "Mozilla/5.0 (Windows NT 10.0; WOW64) AppleWebKit/537.36 (KHTML, like Gecko) Safari/537.36 Chrome/91.0.4472.164 NeteaseMusicDesktop/3.1.3.203419",
 ) {
     companion object {
         const val EAPI_KEY = "e82ckenh8dichen8"
         private const val SEARCH_URL = "https://music.163.com/api/cloudsearch/pc"
+        private const val EAPI_SEARCH_PATH = "/eapi/search/song/list/page"
         private const val LYRIC_URL = "https://music.163.com/api/song/lyric"
         private const val EAPI_HOST = "https://interface.music.163.com"
     }
 
     data class LyricResult(val yrc: String?, val lrc: String?)
 
-    fun search(keyword: String, limit: Int = 20): List<SongCandidate> {
+    /** Last HTTP codes for diagnostics (no URLs/keys are logged anywhere). */
+    @Volatile var lastSearchHttp: Int = -1
+        private set
+    @Volatile var lastLyricHttp: Int = -1
+        private set
+
+    /**
+     * Search order mirrors the F3-verified plugin stack: EAPI first
+     * (/eapi/search/song/list/page), cloudsearch/pc only as fallback.
+     */
+    fun search(keyword: String, limit: Int = 20, eapi: EapiSession? = null): List<SongCandidate> {
+        if (eapi != null) {
+            try {
+                val found = searchEapi(keyword, limit, eapi)
+                if (found.isNotEmpty()) return found
+            } catch (_: Exception) {
+            }
+        }
+        return searchCloud(keyword, limit)
+    }
+
+    private fun searchEapi(keyword: String, limit: Int, eapi: EapiSession): List<SongCandidate> {
+        return try {
+            val root = eapi.post(
+                EAPI_SEARCH_PATH,
+                mapOf(
+                    "keyword" to keyword,
+                    "scene" to "NORMAL",
+                    "needCorrect" to "true",
+                    "limit" to limit.toString(),
+                    "offset" to "0",
+                ),
+            )
+            lastSearchHttp = 200
+            val resources = root.optJSONObject("data")?.optJSONArray("resources") ?: JSONArray()
+            (0 until resources.length()).mapNotNull { i ->
+                val song = resources.optJSONObject(i)
+                    ?.optJSONObject("baseInfo")?.optJSONObject("simpleSongData")
+                    ?: return@mapNotNull null
+                fromSongJson(song)
+            }.filter { it.id.isNotEmpty() && it.title.isNotEmpty() }
+        } catch (_: Exception) {
+            lastSearchHttp = -1
+            emptyList()
+        }
+    }
+
+    private fun searchCloud(keyword: String, limit: Int): List<SongCandidate> {
         val body = mapOf("s" to keyword, "type" to "1", "offset" to "0", "limit" to limit.toString())
-        val root = postForm(SEARCH_URL, body) ?: return emptyList()
+        val root = postForm(SEARCH_URL, body)
+        if (root == null) {
+            lastSearchHttp = -1
+            return emptyList()
+        }
+        lastSearchHttp = 200
         val songs = root.optJSONObject("result")?.optJSONArray("songs") ?: JSONArray()
         return (0 until songs.length()).mapNotNull { i ->
-            val s = songs.optJSONObject(i) ?: return@mapNotNull null
-            val ar = s.optJSONArray("ar")
-            val artist = (0 until (ar?.length() ?: 0)).joinToString("/") { ar!!.optJSONObject(it)?.optString("name").orEmpty() }
-            SongCandidate(
-                id = s.opt("id")?.toString().orEmpty(),
-                title = s.optString("name"),
-                artist = artist,
-                album = s.optJSONObject("al")?.optString("name").orEmpty(),
-            )
+            songs.optJSONObject(i)?.let { fromSongJson(it) }
         }.filter { it.id.isNotEmpty() && it.title.isNotEmpty() }
+    }
+
+    private fun fromSongJson(s: JSONObject): SongCandidate? {
+        val ar = s.optJSONArray("ar") ?: s.optJSONArray("artists")
+        val artist = (0 until (ar?.length() ?: 0)).joinToString("/") {
+            ar!!.optJSONObject(it)?.optString("name").orEmpty()
+        }
+        val album = s.optJSONObject("al")?.optString("name")
+            ?: s.optJSONObject("album")?.optString("name").orEmpty()
+        return SongCandidate(
+            id = s.opt("id")?.toString().orEmpty(),
+            title = s.optString("name"),
+            artist = artist,
+            album = album,
+        )
     }
 
     fun lyrics(songId: String, eapi: EapiSession? = null): LyricResult {
         eapi?.let {
             try {
                 val root = it.post("/eapi/song/lyric/v1", mapOf("id" to songId, "lv" to "-1", "tv" to "-1", "e_r" to "true"))
+                lastLyricHttp = 200
                 val yrc = root.optJSONObject("yrc")?.optString("lyric")?.takeIf { s -> s.isNotBlank() }
                 val lrc = root.optJSONObject("lrc")?.optString("lyric")?.takeIf { s -> s.isNotBlank() }
                 if (yrc != null || lrc != null) return LyricResult(yrc, lrc)
@@ -60,9 +121,11 @@ class NeteaseClient(
         return try {
             val url = "$LYRIC_URL?id=${URLEncoder.encode(songId, "UTF-8")}&lv=-1&tv=-1"
             val root = JSONObject(get(url))
+            lastLyricHttp = 200
             val lrc = root.optJSONObject("lrc")?.optString("lyric")?.takeIf { it.isNotBlank() }
             LyricResult(null, lrc)
         } catch (_: Exception) {
+            lastLyricHttp = -1
             LyricResult(null, null)
         }
     }
@@ -102,8 +165,9 @@ class NeteaseClient(
             val (code, body) = netPostForm(
                 EAPI_HOST + path, "params=$hex",
                 mapOf(
-                    "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
+                    "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; WOW64) AppleWebKit/537.36 (KHTML, like Gecko) Safari/537.36 Chrome/91.0.4472.164 NeteaseMusicDesktop/3.1.3.203419",
                     "Referer" to "https://music.163.com/",
+                    "Accept" to "*/*",
                     "Cookie" to (cookies + extraCookies).entries.joinToString("; ") { "${it.key}=${it.value}" },
                 ),
             )
@@ -163,6 +227,7 @@ class NeteaseClient(
                 mapOf(
                     "User-Agent" to userAgent,
                     "Referer" to "https://music.163.com/",
+                    "Accept" to "*/*",
                 ),
             )
             JSONObject(body)
@@ -179,6 +244,7 @@ private fun netGet(url: String, userAgent: String): String {
         requestMethod = "GET"
         setRequestProperty("User-Agent", userAgent)
         setRequestProperty("Referer", "https://music.163.com/")
+        setRequestProperty("Accept", "*/*")
         connectTimeout = 8000
         readTimeout = 12000
     }

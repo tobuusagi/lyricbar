@@ -23,6 +23,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private lateinit var statusView: TextView
+    private lateinit var parseStatusView: TextView
     private lateinit var settings: SettingsRepository
     private lateinit var watcher: SessionWatcher
 
@@ -34,6 +35,7 @@ class MainActivity : AppCompatActivity() {
         requestMediaPermission()
 
         statusView = TextView(this).apply { setPadding(32, 32, 32, 32) }
+        parseStatusView = TextView(this).apply { setPadding(32, 0, 32, 32) }
         val grantButton = Button(this).apply {
             text = getString(R.string.open_notification_access)
             setOnClickListener { LyricNotificationListener.openSettings(this@MainActivity) }
@@ -58,6 +60,7 @@ class MainActivity : AppCompatActivity() {
         setContentView(LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             addView(statusView)
+            addView(parseStatusView)
             addView(grantButton)
             addView(startButton)
             addView(settingsButton)
@@ -78,6 +81,7 @@ class MainActivity : AppCompatActivity() {
         } else {
             getString(R.string.status_missing)
         }
+        parseStatusView.text = LyricDiag.lastStatusLine
     }
 
     private fun requestMediaPermission() {

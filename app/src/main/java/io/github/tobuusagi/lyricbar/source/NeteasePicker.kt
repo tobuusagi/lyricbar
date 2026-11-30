@@ -8,6 +8,12 @@ data class SongCandidate(
     val album: String = "",
 )
 
+/** Pick outcome: the chosen candidate plus whether the singer match was weak. */
+data class PickResult(
+    val candidate: SongCandidate,
+    val lowConfidence: Boolean,
+)
+
 /**
  * NetEase picking rule (§5.1,寧缺勿错):
  * - normalize: trim, full-width→half-width, lowercase (same folding as
@@ -17,7 +23,10 @@ data class SongCandidate(
  * - Same-title ties: prefer a singer match, then the official (unsuffixed) version.
  */
 object NeteasePicker {
-    private val VARIANT_TOKENS = listOf("live", "remix", "伴奏", "伴唱", "dj", "dj版", "混音", "现场")
+    private val VARIANT_TOKENS = listOf(
+        "live", "remix", "伴奏", "伴唱", "dj", "dj版", "混音", "现场",
+        "翻唱", "翻唱版", "cover", "ai翻唱",
+    )
 
     fun normalize(s: String): String {
         val half = s.map { c ->
@@ -50,26 +59,55 @@ object NeteasePicker {
     }
 
     /**
+     * Core title: bracketed performer/version segments ("(缇宝AI翻唱)", "[Live]")
+     * carry no title identity, so they are dropped before title matching.
+     * Bare-word titles keep the old stripVariant path as well.
+     */
+    fun coreTitle(s: String): String {
+        val t = normalize(s).replace(Regex("[\\(（\\[].*?[\\)）\\]]"), " ")
+        return t.replace(Regex("\\s+"), " ").trim()
+    }
+
+    /**
      * @return the chosen candidate, or null when nothing matches well enough.
      */
-    fun pick(queryTitle: String, queryArtist: String, candidates: List<SongCandidate>): SongCandidate? {
+    fun pick(queryTitle: String, queryArtist: String, candidates: List<SongCandidate>): SongCandidate? =
+        pickDetailed(queryTitle, queryArtist, candidates)?.candidate
+
+    /**
+     * Title-first picking (0.2.1): a normalized core-title hit never gives up.
+     * An artist miss no longer abandons the search — the official/standard
+     * version wins and is flagged [PickResult.lowConfidence]. Only a core-title
+     * mismatch (or zero candidates) returns null; 宁缺勿错 still guards the title.
+     */
+    fun pickDetailed(queryTitle: String, queryArtist: String, candidates: List<SongCandidate>): PickResult? {
         val qt = normalize(queryTitle)
         val qa = normalize(queryArtist)
         if (qt.isEmpty()) return null
+        val coreQuery = coreTitle(queryTitle).ifEmpty { qt }
         val strippedQuery = stripVariant(queryTitle).ifEmpty { qt }
-        val exact = candidates.filter { stripVariant(it.title).ifEmpty { normalize(it.title) } == strippedQuery }
+        val exact = candidates.filter { c ->
+            val ct = normalize(c.title)
+            coreTitle(c.title).ifEmpty { ct } == coreQuery ||
+                stripVariant(c.title).ifEmpty { ct } == strippedQuery
+        }
         if (exact.isEmpty()) return null
         val wantVariant = queryWantsVariant(queryTitle)
+        // Priority: singer match first; variant versions demoted unless the
+        // query itself asks for one; then the plain official version.
         val ranked = exact.sortedWith(
-            compareBy<SongCandidate> { if (!wantVariant && isVariantTitle(it.title)) 1 else 0 }
-                .thenByDescending {
-                    val a = normalize(it.artist)
-                    a.contains(qa) || (qa.isNotEmpty() && qa.contains(a))
-                }
+            compareByDescending<SongCandidate> { artistOverlaps(normalize(it.artist), qa) }
+                .thenBy { if (!wantVariant && isVariantTitle(it.title)) 1 else 0 }
                 // Tie-break: prefer the plain official version, unless the query
                 // explicitly asks for a variant (then prefer the variant).
                 .thenBy { if (wantVariant != isVariantTitle(it.title)) 1 else 0 },
         )
-        return ranked.firstOrNull()
+        val best = ranked.firstOrNull() ?: return null
+        val singerHit = qa.isNotEmpty() && artistOverlaps(normalize(best.artist), qa)
+        return PickResult(best, lowConfidence = qa.isNotEmpty() && !singerHit)
     }
+
+    private fun artistOverlaps(candidateArtist: String, queryArtist: String): Boolean =
+        queryArtist.isNotEmpty() &&
+            (candidateArtist.contains(queryArtist) || queryArtist.contains(candidateArtist))
 }

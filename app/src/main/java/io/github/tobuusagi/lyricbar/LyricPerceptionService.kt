@@ -14,6 +14,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.SystemClock
+import android.util.Log
 import io.github.tobuusagi.lyricbar.model.LyricSource
 import io.github.tobuusagi.lyricbar.model.ParsedLyrics
 import io.github.tobuusagi.lyricbar.render.WordLyricView
@@ -132,8 +133,14 @@ class LyricPerceptionService : Service() {
     }
 
     private fun tick() {
-        val active = watcher.playingSessions()
-        if (active.isEmpty()) {
+        val controllers = watcher.playingSessions()
+        val coneplayer = controllers.filter { controller ->
+            LyricNotificationListener.shouldObserve(controller.packageName)
+        }
+        if (coneplayer.isEmpty()) {
+            if (controllers.isNotEmpty()) {
+                Log.i(LyricDiag.TAG, "skip non-coneplayer sessions")
+            }
             lifecycle.onNoActivePlayback()
             if (lifecycle.onTick()) {
                 stopSelf()
@@ -142,7 +149,8 @@ class LyricPerceptionService : Service() {
             overlay.hide()
             return
         }
-        val controller = active[0]
+        val controller = coneplayer[0]
+        Log.i(LyricDiag.TAG, "session pkg=${controller.packageName}")
         val metadata: MediaMetadata? = controller.metadata
         val title = metadata?.getString(MediaMetadata.METADATA_KEY_TITLE).orEmpty()
         val artist = metadata?.getString(MediaMetadata.METADATA_KEY_ARTIST).orEmpty()
@@ -160,17 +168,24 @@ class LyricPerceptionService : Service() {
             val uri = metadata?.getString(MediaMetadata.METADATA_KEY_MEDIA_URI)
             val fallback = fallbackLine()
             if (title.isNotBlank() || artist.isNotBlank()) {
-                repository.resolve(identity, uri, fallback, object : LyricRepository.Callback {
-                    override fun onResolved(lyrics: ParsedLyrics?) {
-                        if (key != currentKey) return
-                        currentLyrics = lyrics
-                        if (lyrics == null) {
-                            overlay.hide()
-                        } else {
-                            overlay.show(settings.showOnLockScreen)
+                repository.resolve(
+                    identity, uri, fallback, controller.packageName,
+                    object : LyricRepository.Callback {
+                        override fun onResolved(lyrics: ParsedLyrics?, status: String) {
+                            if (key != currentKey) return
+                            currentLyrics = lyrics
+                            Log.i(
+                                LyricDiag.TAG,
+                                "resolved lines=${lyrics?.lines?.size ?: 0} $status",
+                            )
+                            if (lyrics == null) {
+                                overlay.hide()
+                            } else {
+                                overlay.show(settings.showOnLockScreen)
+                            }
                         }
-                    }
-                })
+                    },
+                )
             }
             tracker.reset(rawPos, playing)
             lastPlaying = playing

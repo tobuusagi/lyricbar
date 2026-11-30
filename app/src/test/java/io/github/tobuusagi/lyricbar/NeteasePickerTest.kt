@@ -58,4 +58,32 @@ class NeteasePickerTest {
         val list = listOf(cand("1", "告死鸟"))
         assertEquals("1", NeteasePicker.pick("　告死鸟 ", "ILEM", list)?.id)
     }
+
+    @Test
+    fun `ai cover singer miss still picks official with low confidence`() {
+        // 实测曲《明天，你好》由缇宝AI翻唱：曲库里没有该歌手时标题命中不放弃，
+        // 取官方/标准版并标低置信度。
+        val list = listOf(
+            cand("1", "明天，你好", "牛奶咖啡"),
+            cand("2", "明天，你好（翻唱版）", "路人甲"),
+        )
+        val result = NeteasePicker.pickDetailed("明天，你好", "缇宝AI", list)
+        assertNotNull(result)
+        assertEquals("1", result!!.candidate.id)
+        assertTrue(result.lowConfidence)
+        assertEquals("1", NeteasePicker.pick("明天，你好", "缇宝AI", list)?.id)
+    }
+
+    @Test
+    fun `ai cover title with singer suffix still matches core title`() {
+        val list = listOf(
+            cand("1", "明天，你好", "牛奶咖啡"),
+            cand("2", "明天，你好（缇宝AI翻唱）", "缇宝AI"),
+        )
+        // 歌手对上翻唱版时优先翻唱版，高置信。
+        val result = NeteasePicker.pickDetailed("明天，你好", "缇宝AI", list)
+        assertNotNull(result)
+        assertEquals("2", result!!.candidate.id)
+        assertFalse(result.lowConfidence)
+    }
 }

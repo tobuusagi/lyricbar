@@ -22,4 +22,17 @@ class NotificationFilterTest {
         assertFalse(LyricNotificationListener.shouldObserve(""))
         assertFalse(LyricNotificationListener.shouldObserve("ink.trantor.coneplayer.gp.evil"))
     }
+
+    @Test
+    fun `both coneplayer package names are accepted`() {
+        assertTrue(
+            LyricNotificationListener.shouldObserve(
+                LyricNotificationListener.CONEPLAYER_PACKAGE_ALT,
+            ),
+        )
+        assertEquals(
+            setOf("ink.trantor.coneplayer.gp", "ink.trantor.android.mediaplayer"),
+            LyricNotificationListener.CONEPLAYER_PACKAGES,
+        )
+    }
 }

@@ -8,6 +8,7 @@ import android.os.SystemClock
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
+import android.util.Log
 
 /**
  * Perception-layer notification listener (§4.1).
@@ -40,6 +41,7 @@ class LyricNotificationListener : NotificationListenerService() {
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {
         if (!shouldObserve(sbn.packageName)) return
+        Log.i(LyricDiag.TAG, "observe pkg=${sbn.packageName}")
         autoResume?.invoke(applicationContext)
         val extras = sbn.notification.extras ?: Bundle()
         val title = extras.getCharSequence("android.title")?.toString()
@@ -62,9 +64,13 @@ class LyricNotificationListener : NotificationListenerService() {
     companion object {
         /** v1 only integrates 光锥; other apps never enter the layer. */
         const val CONEPLAYER_PACKAGE = "ink.trantor.coneplayer.gp"
+        const val CONEPLAYER_PACKAGE_ALT = "ink.trantor.android.mediaplayer"
 
-        /** Pure gate for tests: only the coneplayer package is observed. */
-        fun shouldObserve(packageName: String?): Boolean = packageName == CONEPLAYER_PACKAGE
+        /** Both known 光锥 package names are accepted (gp + mediaplayer). */
+        val CONEPLAYER_PACKAGES = setOf(CONEPLAYER_PACKAGE, CONEPLAYER_PACKAGE_ALT)
+
+        /** Pure gate for tests: only the coneplayer packages are observed. */
+        fun shouldObserve(packageName: String?): Boolean = packageName in CONEPLAYER_PACKAGES
 
         /**
          * Auto-resume hook, assigned by MainActivity / the foreground service.

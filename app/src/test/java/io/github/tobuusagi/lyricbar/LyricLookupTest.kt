@@ -1,6 +1,7 @@
 package io.github.tobuusagi.lyricbar
 
 import io.github.tobuusagi.lyricbar.model.LyricLine
+import io.github.tobuusagi.lyricbar.parse.LrcParser
 import io.github.tobuusagi.lyricbar.render.WordLyricView
 import org.junit.Assert.*
 import org.junit.Test
@@ -31,5 +32,17 @@ class LyricLookupTest {
     fun `ended line no longer matches past its end`() {
         val lines = listOf(line("a", 1000, 5000), line("b", 5000, 9000))
         assertNull(WordLyricView.lookupLine(lines, 9000))
+    }
+
+    @Test
+    fun `hit then current line follows position near four minutes`() {
+        // 命中后按时间出行：解析一段行级歌词，4 分钟处应出当前行。
+        val parsed = LrcParser.parse(
+            "[03:55.00]第一行\n[04:02.00]第二行\n[04:10.00]第三行\n",
+        )
+        assertEquals(3, parsed.lines.size)
+        assertEquals("第一行", WordLyricView.lookupLine(parsed.lines, 241_000)?.text)
+        assertEquals("第二行", WordLyricView.lookupLine(parsed.lines, 242_000)?.text)
+        assertEquals("第三行", WordLyricView.lookupLine(parsed.lines, 250_000)?.text)
     }
 }

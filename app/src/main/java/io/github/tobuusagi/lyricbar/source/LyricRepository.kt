@@ -3,11 +3,13 @@ package io.github.tobuusagi.lyricbar.source
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import io.github.tobuusagi.lyricbar.LyricDiag
 import io.github.tobuusagi.lyricbar.SongIdentity
 import io.github.tobuusagi.lyricbar.model.LyricSource
 import io.github.tobuusagi.lyricbar.model.ParsedLyrics
 import io.github.tobuusagi.lyricbar.parse.LrcParser
 import io.github.tobuusagi.lyricbar.parse.TagReader
+import io.github.tobuusagi.lyricbar.source.NeteasePicker
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicLong
@@ -17,6 +19,9 @@ import java.util.concurrent.atomic.AtomicLong
  * notification current line (last resort, static). Everything blocking runs on
  * a single background thread; callbacks arrive on the main thread.
  * Track change clears the previous generation (stale results are dropped).
+ *
+ * Every attempt emits one [LyricDiag] status line with per-stage result codes
+ * (no URLs or secrets): pkg=… emb=… file=… net=….
  */
 class LyricRepository(
     private val context: Context,
@@ -25,7 +30,7 @@ class LyricRepository(
     private val mainHandler: Handler = Handler(Looper.getMainLooper()),
 ) {
     interface Callback {
-        fun onResolved(lyrics: ParsedLyrics?)
+        fun onResolved(lyrics: ParsedLyrics?, status: String)
     }
 
     private val generation = AtomicLong(0)
@@ -38,14 +43,15 @@ class LyricRepository(
         identity: SongIdentity,
         mediaUri: String?,
         notificationLine: String?,
+        packageName: String,
         callback: Callback,
     ) {
         val gen = generation.get()
         executor.execute {
-            val result = resolveSync(identity, mediaUri, notificationLine)
+            val (result, status) = resolveSync(identity, mediaUri, notificationLine, packageName)
             if (generation.get() != gen) return@execute
             mainHandler.post {
-                if (generation.get() == gen) callback.onResolved(result)
+                if (generation.get() == gen) callback.onResolved(result, status)
             }
         }
     }
@@ -55,33 +61,59 @@ class LyricRepository(
         executor.shutdownNow()
     }
 
-    private fun resolveSync(identity: SongIdentity, mediaUri: String?, notificationLine: String?): ParsedLyrics? {
+    private fun resolveSync(
+        identity: SongIdentity,
+        mediaUri: String?,
+        notificationLine: String?,
+        packageName: String,
+    ): Pair<ParsedLyrics?, String> {
+        val codes = mutableListOf("pkg=$packageName")
         // ① Embedded tags from a directly openable file.
         if (!mediaUri.isNullOrBlank() && MediaProbe.isSupported(mediaUri)) {
             val (head, tail) = MediaProbe.readHeadAndTail(context.applicationContext, mediaUri)
             val embedded = readEmbedded(head, tail, mediaUri)
-            if (embedded != null) return embedded
+            if (embedded != null) {
+                codes += "emb=hit"
+                return embedded to finish(codes, identity)
+            }
+            codes += if (head.isEmpty() && tail.isEmpty()) "emb=nodata" else "emb=miss"
             // ② Sibling .lrc.
             try {
                 MediaProbe.readSiblingLrc(context.applicationContext, mediaUri)?.let { bytes ->
                     val text = bytes.toString(Charsets.UTF_8)
                     val parsed = LrcParser.parse(text, LyricSource.FILE_LRC)
-                    if (parsed.lines.isNotEmpty()) return parsed
-                }
+                    if (parsed.lines.isNotEmpty()) {
+                        codes += "file=hit"
+                        return parsed to finish(codes, identity)
+                    }
+                    codes += "file=empty"
+                } ?: run { codes += "file=nolrc" }
             } catch (_: Exception) {
+                codes += "file=err"
             }
+        } else {
+            codes += if (mediaUri.isNullOrBlank()) "emb=nouri" else "emb=unsupported"
+            codes += "file=skip"
         }
         // ③ NetEase online.
-        queryOnline(identity)?.let { return it }
+        queryOnline(identity, codes)?.let { return it to finish(codes, identity) }
         // ④ Notification current line: static, no timings.
         val line = notificationLine?.trim()
         if (!line.isNullOrEmpty()) {
+            codes += "notify=used"
             return ParsedLyrics(
                 listOf(io.github.tobuusagi.lyricbar.model.LyricLine(line, 0L, null, emptyList())),
                 LyricSource.NOTIFICATION,
-            )
+            ) to finish(codes, identity)
         }
-        return null
+        codes += "notify=none"
+        return null to finish(codes, identity)
+    }
+
+    private fun finish(codes: List<String>, identity: SongIdentity): String {
+        val line = "resolve title=${identity.title} artist=${identity.artist} " + codes.joinToString(" ")
+        LyricDiag.report(line)
+        return line
     }
 
     private fun readEmbedded(head: ByteArray, tail: ByteArray, uri: String): ParsedLyrics? {
@@ -97,7 +129,7 @@ class LyricRepository(
         return parsed.takeIf { it.lines.isNotEmpty() }
     }
 
-    private fun queryOnline(identity: SongIdentity): ParsedLyrics? {
+    private fun queryOnline(identity: SongIdentity, codes: MutableList<String>): ParsedLyrics? {
         return try {
             if (eapi == null) {
                 eapi = try {
@@ -105,22 +137,42 @@ class LyricRepository(
                 } catch (_: Exception) {
                     null
                 }
+                codes += if (eapi == null) "eapi=fail" else "eapi=ok"
             }
-            val songs = netease.search("${identity.title} ${identity.artist}".trim())
-            val best = NeteasePicker.pick(identity.title, identity.artist, songs) ?: return null
-            val lyric = netease.lyrics(best.id, eapi)
+            val songs = netease.search("${identity.title} ${identity.artist}".trim(), 20, eapi)
+            codes += "searchHttp=${netease.lastSearchHttp},cand=${songs.size}"
+            if (songs.isEmpty()) {
+                codes += "net=nocand"
+                return null
+            }
+            val picked = NeteasePicker.pickDetailed(identity.title, identity.artist, songs)
+            if (picked == null) {
+                codes += "net=nomatch"
+                return null
+            }
+            codes += if (picked.lowConfidence) "pick=official-low" else "pick=hit"
+            val lyric = netease.lyrics(picked.candidate.id, eapi)
+            codes += "lyricHttp=${netease.lastLyricHttp}"
             val yrc = lyric.yrc
             if (!yrc.isNullOrBlank()) {
                 val parsed = LrcParser.parse(yrc, LyricSource.ONLINE)
-                if (parsed.lines.isNotEmpty() && parsed.lines.any { it.words.size > 1 }) return parsed
+                if (parsed.lines.isNotEmpty() && parsed.lines.any { it.words.size > 1 }) {
+                    codes += "net=yrc"
+                    return parsed
+                }
             }
             val lrc = lyric.lrc
             if (!lrc.isNullOrBlank()) {
                 val parsed = LrcParser.parse(lrc, LyricSource.ONLINE)
-                if (parsed.lines.isNotEmpty()) return parsed
+                if (parsed.lines.isNotEmpty()) {
+                    codes += "net=lrc"
+                    return parsed
+                }
             }
+            codes += "net=empty"
             null
         } catch (_: Exception) {
+            codes += "net=err"
             null
         }
     }
