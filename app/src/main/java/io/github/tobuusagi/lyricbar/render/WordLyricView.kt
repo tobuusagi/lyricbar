@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.RectF
 import android.os.Build
 import android.text.TextUtils
 import android.text.TextPaint
@@ -39,6 +40,7 @@ class WordLyricView @JvmOverloads constructor(
         textSize = 15f * scaledDensity
         textAlign = Paint.Align.LEFT
     }
+    private val backingPaint = Paint().apply { color = Color.BLACK }
 
     @Volatile private var line: LyricLine? = null
     @Volatile private var positionMs: Long = 0L
@@ -48,12 +50,10 @@ class WordLyricView @JvmOverloads constructor(
     @Volatile private var strip: Bitmap? = null
     @Volatile private var stripDark: Boolean = false
 
-    // Punch-hole capsule edges from the root insets (px in view coordinates).
-    // The capsule is system-drawn and always on top: text and background stay
-    // inside the wider cutout-free side band.
-    @Volatile private var cutoutLeft: Int = 0
-    @Volatile private var cutoutRight: Int = 0
-    @Volatile private var hasCutout: Boolean = false
+    // Central capsule left edge from the root insets (px in view coordinates).
+    // The capsule is system-drawn and always on top: text and background
+    // never cross it, never reach the right-side icons.
+    @Volatile private var capsuleLeft: Float = -1f
 
     fun showLine(line: LyricLine?, positionMs: Long) {
         this.line = line
@@ -94,18 +94,14 @@ class WordLyricView @JvmOverloads constructor(
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && width > 0) {
             val cutout = insets.displayCutout
             if (cutout != null) {
-                var l = 0
-                var r = width
+                var left = -1f
                 for (rect in cutout.boundingRects) {
-                    if (rect.centerX() < width / 2) {
-                        l = l.coerceAtLeast(rect.right)
-                    } else {
-                        r = r.coerceAtMost(rect.left)
+                    val cx = rect.centerX()
+                    if (cx > width * 0.15f && cx < width * 0.85f) {
+                        left = if (left < 0) rect.left.toFloat() else left.coerceAtMost(rect.left.toFloat())
                     }
                 }
-                cutoutLeft = l
-                cutoutRight = r
-                hasCutout = true
+                capsuleLeft = left
             }
         }
         return super.onApplyWindowInsets(insets)
@@ -138,33 +134,29 @@ class WordLyricView @JvmOverloads constructor(
         if (w <= 0 || h <= 0) return
 
         val margin = 8f * density
-        val pad = 4f * density
         val basePx = 15f * scaledDensity * lengthScale
         textPaint.textSize = basePx
         sungPaint.textSize = basePx
 
         val full = l.text
-        val fit = LyricRender.fitSize(basePx, textPaint.measureText(full), w - 2 * margin, 8f * scaledDensity)
+        // 0.3.5: the whole line always lives in the LEFT empty strip —
+        // clock right edge to capsule left edge. Never full width, never right.
+        val (bandL, bandR) = LyricRender.textBand(
+            w,
+            capsuleLeft,
+            capsuleLeft >= 0f,
+            margin,
+        )
+        if (bandR <= bandL) return
+        val fit = LyricRender.fitSize(basePx, textPaint.measureText(full), bandR - bandL, 8f * scaledDensity)
         textPaint.textSize = fit.sizePx
         sungPaint.textSize = fit.sizePx
         val shown = if (fit.truncate) {
-            TextUtils.ellipsize(full, textPaint, w - 2 * margin, TextUtils.TruncateAt.END).toString()
+            TextUtils.ellipsize(full, textPaint, bandR - bandL, TextUtils.TruncateAt.END).toString()
         } else {
             full
         }
         val textW = textPaint.measureText(shown)
-        // Whole line goes into the wider cutout-free side band (0.3.2):
-        // the system capsule is always on top, so text never sits under it.
-        val cutL: Float
-        val cutR: Float
-        if (hasCutout) {
-            cutL = cutoutLeft.toFloat()
-            cutR = cutoutRight.toFloat()
-        } else {
-            cutL = 0f
-            cutR = w
-        }
-        val (bandL, bandR) = LyricRender.contentBand(w, cutL, cutR, margin, preferLeft = align == -1)
         val desiredLeft = when (align) {
             -1 -> bandL
             1 -> bandR - textW
@@ -172,11 +164,18 @@ class WordLyricView @JvmOverloads constructor(
         }
         val left = LyricRender.clampInBand(desiredLeft, textW, bandL, bandR)
 
-        // Narrow screenshot strip behind the text only (never full width).
+        // Hard clip: text and background can never cross the capsule or icons.
+        val checkpoint = canvas.save()
+        canvas.clipRect(0f, 0f, bandR, h)
+
+        // Clock-cover zone only: opaque strip (or flat black before the first
+        // sample) hides the clock; text sits on the transparent remainder.
+        val (clockL, clockR) = LyricRender.clockZone(w)
         val bg = strip
         if (bg != null && !bg.isRecycled && bg.width > 0 && bg.height > 0) {
-            val dw = textW + 2 * pad
-            canvas.drawBitmap(bg, null, android.graphics.RectF(left - pad, 0f, left - pad + dw, h), null)
+            canvas.drawBitmap(bg, null, RectF(clockL, 0f, clockR, h), null)
+        } else {
+            canvas.drawRect(clockL, 0f, clockR, h, backingPaint)
         }
 
         // Publish the text geometry so the sampler screenshots below it.
@@ -189,12 +188,14 @@ class WordLyricView @JvmOverloads constructor(
         if (fit.truncate) {
             sungPaint.color = base
             canvas.drawText(shown, left, y, sungPaint)
+            canvas.restoreToCount(checkpoint)
             return
         }
         val words = l.words
         if (words.isEmpty()) {
             sungPaint.color = base
             canvas.drawText(shown, left, y, sungPaint)
+            canvas.restoreToCount(checkpoint)
             return
         }
         // Sung part opaque, unsung part same color at ~0.45 alpha.
@@ -217,5 +218,6 @@ class WordLyricView @JvmOverloads constructor(
         if (rest.isNotEmpty()) {
             canvas.drawText(rest, cx, y, textPaint)
         }
+        canvas.restoreToCount(checkpoint)
     }
 }

@@ -89,35 +89,24 @@ class LyricRenderTest {
     }
 
     @Test
-    fun `no cutout uses the full width`() {
-        val (l, r) = LyricRender.contentBand(1000f, 0f, 1000f, 8f)
-        assertEquals(8f, l, 0.001f)
-        assertEquals(992f, r, 0.001f)
+    fun `no cutout uses the conservative ratio band`() {
+        // No capsule info: [clockRight, cloudLeft] by device proportions.
+        val (l, r) = LyricRender.textBand(1216f, -1f, false, 8f)
+        assertEquals(160f, l, 1f)
+        assertEquals(428f, r, 1f)
     }
 
     @Test
-    fun `whole line goes into the wider cutout-free side`() {
-        // Middle capsule ~a third of the width: right side wins.
-        val (l, r) = LyricRender.contentBand(1216f, 350f, 650f, 8f)
-        assertEquals(650f, l, 0.001f)
-        assertEquals(1208f, r, 0.001f)
-        // Left notch: left side wins.
-        val (l2, r2) = LyricRender.contentBand(1000f, 200f, 1000f, 8f)
-        assertEquals(8f, l2, 0.001f)
-        assertEquals(200f, r2, 0.001f)
-    }
-
-    @Test
-    fun `left alignment always takes the left band`() {
-        // Default lyric spot: whole sentence into the left band (clock right
-        // edge to capsule left edge), never across the middle capsule.
-        val (l, r) = LyricRender.contentBand(1216f, 350f, 650f, 8f, preferLeft = true)
-        assertEquals(8f, l, 0.001f)
-        assertEquals(350f, r, 0.001f)
-        // No left band (left-side capsule): falls back to the usable side.
-        val (l2, r2) = LyricRender.contentBand(1000f, 0f, 700f, 8f, preferLeft = true)
-        assertEquals(700f, l2, 0.001f)
-        assertEquals(992f, r2, 0.001f)
+    fun `whole line always goes into the left band`() {
+        // Middle capsule: left band wins unconditionally, never across the
+        // fluid cloud, never over the right-side icons.
+        val (l, r) = LyricRender.textBand(1216f, 650f, true, 8f)
+        assertEquals(160f, l, 1f)
+        assertEquals(650f, r, 0.001f)
+        // Degenerate capsule info falls back to ratios, never right side.
+        val (l2, r2) = LyricRender.textBand(1000f, 50f, true, 8f)
+        assertEquals(1000f * 160f / 1216f, l2, 0.5f)
+        assertEquals(1000f * 428f / 1216f, r2, 0.5f)
     }
 
     @Test
@@ -126,6 +115,13 @@ class LyricRenderTest {
         assertEquals(300f, LyricRender.clampInBand(900f, 200f, 8f, 500f), 0.001f)
         assertEquals(154f, LyricRender.clampInBand(154f, 200f, 8f, 500f), 0.001f)
         assertEquals(8f, LyricRender.clampInBand(0f, 600f, 8f, 500f), 0.001f)
+    }
+
+    @Test
+    fun `clock zone covers only the clock segment`() {
+        val (l, r) = LyricRender.clockZone(1216f)
+        assertEquals(0f, l, 0.001f)
+        assertEquals(160f, r, 1f)
     }
 
     @Test

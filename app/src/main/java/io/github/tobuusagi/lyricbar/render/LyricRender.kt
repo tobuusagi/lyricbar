@@ -40,31 +40,30 @@ object LyricRender {
     }
 
     /**
-     * Picks the horizontal band for the whole line (0.3.2, revised): the
-     * fluid-cloud/notch capsule sits on top of everything and can never be
-     * covered, so the line always lives in a cloud-free side band. Default
-     * (and left alignment) uses the LEFT band — clock right edge to capsule
-     * left edge — with an opaque strip that hides the clock behind the text.
-     * Center/right fall back to the wider side band, still cloud-free.
-     *
-     * @param cutoutLeft right edge of the left-side cutout (0 when none).
-     * @param cutoutRight left edge of the right-side cutout (= viewWidth when none).
-     * @param preferLeft true for left alignment: take the left band whenever usable.
+     * Conservative device proportions (OnePlus PKX110 screenshots, 1216px wide):
+     * clock right edge ≈ x=160, fluid-cloud left edge ≈ x=428. Used only as
+     * ratios; live cutout rects win whenever they are available.
      */
-    fun contentBand(
-        viewWidth: Float,
-        cutoutLeft: Float,
-        cutoutRight: Float,
-        margin: Float,
-        preferLeft: Boolean = false,
-    ): Pair<Float, Float> {
-        val leftW = cutoutLeft - margin
-        val rightW = viewWidth - margin - cutoutRight
-        if (leftW <= 0 && rightW <= 0) return margin to viewWidth - margin
-        if (preferLeft && leftW > 0) return margin to cutoutLeft.coerceAtLeast(margin)
-        if (leftW >= rightW) return margin to cutoutLeft.coerceAtLeast(margin)
-        return cutoutRight.coerceAtMost(viewWidth - margin) to (viewWidth - margin)
+    const val CLOCK_RIGHT_RATIO = 160f / 1216f
+    const val CLOUD_LEFT_RATIO = 428f / 1216f
+
+    /**
+     * Lyric text band (0.3.5): ALWAYS the left empty strip —
+     * [clock right edge, cloud left edge]. No full-width fallback, no right
+     * side: with no capsule information the conservative ratio band applies,
+     * with a degenerate capsule the line is skipped by the caller. The whole
+     * sentence lives here; alignment only moves it inside this band.
+     *
+     * @param cloudLeft live capsule left edge, ignored unless [hasCloud].
+     */
+    fun textBand(viewWidth: Float, cloudLeft: Float, hasCloud: Boolean, margin: Float): Pair<Float, Float> {
+        val start = maxOf(margin, viewWidth * CLOCK_RIGHT_RATIO)
+        val end = if (hasCloud && cloudLeft > start) cloudLeft else viewWidth * CLOUD_LEFT_RATIO
+        return if (end > start) start to end else start to start
     }
+
+    /** Clock-cover zone: the opaque background is painted here and only here. */
+    fun clockZone(viewWidth: Float): Pair<Float, Float> = 0f to (viewWidth * CLOCK_RIGHT_RATIO)
 
     /** Rec.709 average luminance in 0..1 (empty defaults to bright 1). */
     fun luminanceAvg(pixels: IntArray): Float {
