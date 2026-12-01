@@ -43,6 +43,12 @@ class LyricNotificationListener : NotificationListenerService() {
 
     override fun onListenerConnected() {
         super.onListenerConnected()
+        // Rebind while already playing must also kick off playback:
+        // otherwise nothing happens until the *next* notification.
+        try {
+            AutoResumeHook.onListenerConnected(applicationContext)
+        } catch (_: Exception) {
+        }
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {

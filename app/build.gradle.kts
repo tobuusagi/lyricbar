@@ -12,8 +12,8 @@ android {
         applicationId = "io.github.tobuusagi.lyricbar"
         minSdk = 28
         targetSdk = 34
-        versionCode = 13
-        versionName = "0.3.5"
+        versionCode = 14
+        versionName = "0.3.6"
     }
 
     buildTypes {
