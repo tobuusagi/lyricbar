@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.view.Display
 import android.view.accessibility.AccessibilityEvent
 import io.github.tobuusagi.lyricbar.render.LyricRender
@@ -42,6 +43,7 @@ class StripSamplerService : AccessibilityService() {
 
     private val handler = Handler(Looper.getMainLooper())
     @Volatile private var inFlight = false
+    @Volatile private var flightStartMs = 0L
     private val flip = LyricRender.FlipDebouncer()
     private val loop = object : Runnable {
         override fun run() {
@@ -69,11 +71,17 @@ class StripSamplerService : AccessibilityService() {
     private fun tick() {
         if (!StripRequest.active) return
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
-        if (inFlight) return
+        val now = SystemClock.elapsedRealtime()
+        if (inFlight) {
+            // A callback that never arrives must not wedge sampling forever.
+            if (now - flightStartMs < 5000) return
+            inFlight = false
+        }
         val w = StripRequest.w
         val bandH = StripRequest.bandH
         if (w <= 0 || bandH <= 0) return
         inFlight = true
+        flightStartMs = now
         try {
             takeScreenshot(
                 Display.DEFAULT_DISPLAY,
@@ -90,6 +98,7 @@ class StripSamplerService : AccessibilityService() {
                     }
 
                     override fun onFailure(errorCode: Int) {
+                        android.util.Log.i(LyricDiag.TAG, "strip fail code=$errorCode")
                         inFlight = false
                     }
                 },
@@ -119,11 +128,25 @@ class StripSamplerService : AccessibilityService() {
                     (ch / 4).coerceAtLeast(1),
                     true,
                 )
-                val pixels = IntArray(small.width * small.height)
-                small.getPixels(pixels, 0, small.width, 0, 0, small.width, small.height)
-                // Hysteresis against boundary shimmer: flip only outside 0.45–0.55.
-                StripResult.dark = flip.update(LyricRender.luminanceAvg(pixels))
-                StripResult.bitmap = small
+                // Hardware bitmaps cannot be read back directly: copy to a
+                // software bitmap first, otherwise getPixels throws and no
+                // sample ever lands (white text + see-through background).
+                val soft = small.copy(Bitmap.Config.ARGB_8888, false) ?: return
+                try {
+                    val buf = IntArray(soft.width * soft.height)
+                    soft.getPixels(buf, 0, soft.width, 0, 0, soft.width, soft.height)
+                    val lum = LyricRender.luminanceAvg(buf)
+                    val dark = flip.update(lum)
+                    StripResult.dark = dark
+                    StripResult.bitmap = soft
+                    // Diagnostic only: average luminance + decision, no image.
+                    android.util.Log.i(
+                        LyricDiag.TAG,
+                        "strip lum=${"%.2f".format(lum)} text=${if (dark) "black" else "white"}",
+                    )
+                } finally {
+                    if (soft !== small && !soft.isRecycled) soft.recycle()
+                }
             } finally {
                 if (!crop.isRecycled) crop.recycle()
             }
