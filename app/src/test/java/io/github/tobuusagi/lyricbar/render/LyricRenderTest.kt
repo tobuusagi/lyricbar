@@ -98,15 +98,27 @@ class LyricRenderTest {
 
     @Test
     fun `whole line always goes into the left band`() {
-        // Middle capsule: left band wins unconditionally, never across the
+        // Middle capsule inside the cap: left band wins, never across the
         // fluid cloud, never over the right-side icons.
-        val (l, r) = LyricRender.textBand(1216f, 650f, true, 8f)
+        val (l, r) = LyricRender.textBand(1000f, 300f, true, 8f)
+        assertEquals(1000f * 160f / 1216f, l, 0.5f)
+        assertEquals(300f, r, 0.001f)
+    }
+
+    @Test
+    fun `conservative cap is a hard upper bound over live cutouts`() {
+        // 0.3.5 blocker: the physical hole (x=580 here) can sit inside the
+        // wider fluid cloud — never lay out past the photographic cap.
+        val (l, r) = LyricRender.textBand(1216f, 580f, true, 8f)
         assertEquals(160f, l, 1f)
-        assertEquals(650f, r, 0.001f)
-        // Degenerate capsule info falls back to ratios, never right side.
-        val (l2, r2) = LyricRender.textBand(1000f, 50f, true, 8f)
-        assertEquals(1000f * 160f / 1216f, l2, 0.5f)
-        assertEquals(1000f * 428f / 1216f, r2, 0.5f)
+        assertEquals(428f, r, 1f)
+    }
+
+    @Test
+    fun `cutout inside the clock zone skips the lyric`() {
+        // Effective edge inside the clock segment: empty band, no widening back.
+        val (l, r) = LyricRender.textBand(1216f, 100f, true, 8f)
+        assertEquals(r, l, 0.001f)
     }
 
     @Test

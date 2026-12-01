@@ -48,17 +48,23 @@ object LyricRender {
     const val CLOUD_LEFT_RATIO = 428f / 1216f
 
     /**
-     * Lyric text band (0.3.5): ALWAYS the left empty strip —
-     * [clock right edge, cloud left edge]. No full-width fallback, no right
-     * side: with no capsule information the conservative ratio band applies,
-     * with a degenerate capsule the line is skipped by the caller. The whole
-     * sentence lives here; alignment only moves it inside this band.
+     * Lyric text band (0.3.5, hardened): ALWAYS the left empty strip.
+     * The conservative photographic cap (cloud left edge ratio) is a HARD
+     * upper bound: a live punch-hole rect may only narrow it, never widen it,
+     * because the hole can sit inside a wider fluid cloud. When the effective
+     * edge lands inside the clock zone the band is empty and the caller must
+     * skip the lyric instead of widening back.
      *
      * @param cloudLeft live capsule left edge, ignored unless [hasCloud].
      */
     fun textBand(viewWidth: Float, cloudLeft: Float, hasCloud: Boolean, margin: Float): Pair<Float, Float> {
         val start = maxOf(margin, viewWidth * CLOCK_RIGHT_RATIO)
-        val end = if (hasCloud && cloudLeft > start) cloudLeft else viewWidth * CLOUD_LEFT_RATIO
+        val cap = viewWidth * CLOUD_LEFT_RATIO
+        if (!hasCloud) return if (cap > start) start to cap else start to start
+        // A real hole may only narrow the conservative cap, never widen it.
+        // A hole reaching into the clock zone leaves no band: skip the lyric.
+        if (cloudLeft <= start) return start to start
+        val end = minOf(cloudLeft, cap)
         return if (end > start) start to end else start to start
     }
 
