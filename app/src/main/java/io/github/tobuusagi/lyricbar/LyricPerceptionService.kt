@@ -17,6 +17,7 @@ import android.os.SystemClock
 import android.util.Log
 import io.github.tobuusagi.lyricbar.model.LyricSource
 import io.github.tobuusagi.lyricbar.model.ParsedLyrics
+import io.github.tobuusagi.lyricbar.render.LyricRender
 import io.github.tobuusagi.lyricbar.render.WordLyricView
 import io.github.tobuusagi.lyricbar.source.LyricRepository
 
@@ -129,17 +130,25 @@ class LyricPerceptionService : Service() {
         lifecycle.onPlaybackActive()
         handler.removeCallbacks(ticker)
         handler.post(ticker)
+        Log.i(LyricDiag.TAG, "service start action=${intent?.action}")
         return START_STICKY
     }
 
     private val gate = ResolveGate()
     private var lastRawPos: Long? = null
+    private var tickCount = 0L
+    private var lastPkg: String? = null
+    private var wasIdle = true
 
     /**
-     * Display routing (0.3.2 z-order bet): when the accessibility service
-     * hosts an overlay window, content goes to its view and the local
-     * fallback window stays detached — never two lyric bars at once.
+     * Display routing (0.3.3): the accessibility overlay is used only when
+     * its host exists AND its window is really attached (judged by
+     * isAttached, never by mere host presence — that stranded both windows
+     * detached when addView silently failed). Otherwise fall back to the
+     * local window so one of the two always shows.
      */
+    private var lastRouteKey: String? = null
+
     private fun stageView(): WordLyricView = try {
         A11yOverlay.host?.view() ?: wordView
     } catch (_: Exception) {
@@ -148,14 +157,27 @@ class LyricPerceptionService : Service() {
 
     private fun stageShow(visible: Boolean) {
         val host = A11yOverlay.host
+        var attached = false
         if (host != null) {
             overlay.hide()
             try {
                 host.setVisible(visible, settings.showOnLockScreen)
-            } catch (_: Exception) {
+                attached = host.isAttached()
+            } catch (e: Exception) {
+                Log.i(LyricDiag.TAG, "route=a11y fail ${e.javaClass.simpleName}")
             }
-        } else {
+            if (!attached) {
+                Log.i(LyricDiag.TAG, "route=a11y not-attached fallback=local")
+            }
+        }
+        if (!attached) {
             if (visible) overlay.show(settings.showOnLockScreen) else overlay.hide()
+        }
+        val route = LyricRender.pickRoute(host != null, attached)
+        val key = "$route:$visible"
+        if (key != lastRouteKey) {
+            lastRouteKey = key
+            Log.i(LyricDiag.TAG, "route=$route visible=$visible")
         }
     }
 
@@ -167,6 +189,10 @@ class LyricPerceptionService : Service() {
         if (coneplayer.isEmpty()) {
             if (controllers.isNotEmpty()) {
                 Log.i(LyricDiag.TAG, "skip non-coneplayer sessions")
+            }
+            if (!wasIdle) {
+                Log.i(LyricDiag.TAG, "idle no-session")
+                wasIdle = true
             }
             lifecycle.onNoActivePlayback()
             if (lifecycle.onTick()) {
@@ -180,7 +206,11 @@ class LyricPerceptionService : Service() {
         }
         val controller = coneplayer[0]
         val pkg = controller.packageName
-        Log.i(LyricDiag.TAG, "session pkg=$pkg")
+        if (pkg != lastPkg || wasIdle) {
+            Log.i(LyricDiag.TAG, "session pkg=$pkg")
+            lastPkg = pkg
+        }
+        wasIdle = false
         val metadata: MediaMetadata? = controller.metadata
         var title = metadata?.getString(MediaMetadata.METADATA_KEY_TITLE).orEmpty()
         var artist = metadata?.getString(MediaMetadata.METADATA_KEY_ARTIST).orEmpty()
@@ -266,6 +296,11 @@ class LyricPerceptionService : Service() {
         stage.showLine(line, pos)
         val idx = line?.let { lines.indexOf(it) } ?: -1
         LyricDiag.update(" | ${idx + 1}/${lines.size} ${LyricDiag.formatMs(pos)}")
+        // Playback heartbeat (~every 5s): proves the render loop is alive.
+        tickCount++
+        if (tickCount % 10 == 0L) {
+            Log.i(LyricDiag.TAG, "hb pkg=$pkg lines=${lines.size} ${idx + 1}/${lines.size} ${LyricDiag.formatMs(pos)}")
+        }
     }
 
     private fun resolveNow(

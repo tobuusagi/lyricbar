@@ -94,6 +94,7 @@ class StripSamplerService : AccessibilityService() {
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
         )
         A11yOverlay.host = a11yHost
+        android.util.Log.i(LyricDiag.TAG, "a11y host ready")
         handler.removeCallbacks(loop)
         handler.post(loop)
     }

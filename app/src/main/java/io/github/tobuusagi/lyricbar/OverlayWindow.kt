@@ -3,6 +3,7 @@ package io.github.tobuusagi.lyricbar
 import android.content.Context
 import android.graphics.PixelFormat
 import android.os.Build
+import android.util.Log
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
@@ -74,17 +75,24 @@ class OverlayWindow(
         try {
             windowManager.addView(renderer.contentView(), params(showOnLockScreen))
             attached = true
+            Log.i(LyricDiag.TAG, "overlay add ok type=$windowType")
         } catch (e: WindowManager.BadTokenException) {
             attached = false
+            Log.i(LyricDiag.TAG, "overlay add fail BadToken")
         } catch (e: SecurityException) {
             // The ROM may reject only the show-when-locked flag while the
             // plain overlay would be fine: retry once without the flag before
             // giving up. Either way there is no crash and no residue.
-            if (!showOnLockScreen) return
+            if (!showOnLockScreen) {
+                Log.i(LyricDiag.TAG, "overlay add fail Security")
+                return
+            }
             try {
                 windowManager.addView(renderer.contentView(), params(false))
                 attached = true
+                Log.i(LyricDiag.TAG, "overlay add ok type=$windowType retry-nolock")
             } catch (ignored: SecurityException) {
+                Log.i(LyricDiag.TAG, "overlay add fail Security")
             }
         }
     }

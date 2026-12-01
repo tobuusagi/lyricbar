@@ -95,4 +95,12 @@ object LyricRender {
             return dark
         }
     }
+
+    /**
+     * Display route decision (0.3.3): the accessibility overlay is used only
+     * when its host exists AND its window is really attached. Judging by mere
+     * host presence strands both windows detached when addView silently fails.
+     */
+    fun pickRoute(hostPresent: Boolean, hostAttached: Boolean): String =
+        if (hostPresent && hostAttached) "a11y" else "local"
 }

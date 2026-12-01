@@ -127,4 +127,13 @@ class LyricRenderTest {
         assertEquals(154f, LyricRender.clampInBand(154f, 200f, 8f, 500f), 0.001f)
         assertEquals(8f, LyricRender.clampInBand(0f, 600f, 8f, 500f), 0.001f)
     }
+
+    @Test
+    fun `overlay route needs a really attached host window`() {
+        // 0.3.3 regression: judging by mere host presence stranded both
+        // windows detached when addView silently failed.
+        assertEquals("a11y", LyricRender.pickRoute(hostPresent = true, hostAttached = true))
+        assertEquals("local", LyricRender.pickRoute(hostPresent = true, hostAttached = false))
+        assertEquals("local", LyricRender.pickRoute(hostPresent = false, hostAttached = false))
+    }
 }
