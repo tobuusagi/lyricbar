@@ -11,4 +11,14 @@
     <string name="fgs_title">歌词同步中</string>
     <string name="fgs_text">状态栏歌词保持同步</string>
     <string name="fgs_channel">歌词同步</string>
+    <string name="length_title">歌词长度</string>
+    <string name="length_summary">字号倍数 0.6～1.8，默认 1，改完马上生效</string>
+    <string name="position_title">歌词位置</string>
+    <string name="position_left">靠左</string>
+    <string name="position_center">居中</string>
+    <string name="position_right">靠右</string>
+    <string name="strip_a11y_title">屏幕背景（无障碍服务）</string>
+    <string name="strip_a11y_summary">需要在系统设置里手动开启“LyricBar 取色”无障碍服务：开启后歌词后面会铺上当前画面的一小条，字会按背景亮暗自动切换黑白；不开也能正常显示歌词，只是没有这个背景。</string>
+    <string name="open_accessibility">打开无障碍设置</string>
+    <string name="strip_a11y_desc">截取歌词下方的一小条屏幕画面做歌词背景，只保留在内存中</string>
 </resources>

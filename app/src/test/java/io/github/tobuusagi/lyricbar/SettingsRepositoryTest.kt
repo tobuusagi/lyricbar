@@ -64,4 +64,40 @@ class SettingsRepositoryTest {
         SettingsRepository(prefs).showOnLockScreen = false
         assertFalse(SettingsRepository(prefs).showOnLockScreen)
     }
+
+    @Test
+    fun `length defaults to one and persists`() {
+        val prefs = FakePrefs()
+        assertEquals(1.0f, SettingsRepository(prefs).lyricLengthScale, 0.0001f)
+        SettingsRepository(prefs).lyricLengthScale = 1.5f
+        assertEquals(1.5f, SettingsRepository(prefs).lyricLengthScale, 0.0001f)
+    }
+
+    @Test
+    fun `length clamps to 0_6 to 1_8`() {
+        val prefs = FakePrefs()
+        SettingsRepository(prefs).lyricLengthScale = 5f
+        assertEquals(1.8f, SettingsRepository(prefs).lyricLengthScale, 0.0001f)
+        SettingsRepository(prefs).lyricLengthScale = 0.1f
+        assertEquals(0.6f, SettingsRepository(prefs).lyricLengthScale, 0.0001f)
+    }
+
+    @Test
+    fun `position defaults to center and persists`() {
+        val prefs = FakePrefs()
+        assertEquals(0, SettingsRepository(prefs).lyricPosition)
+        SettingsRepository(prefs).lyricPosition = -1
+        assertEquals(-1, SettingsRepository(prefs).lyricPosition)
+        SettingsRepository(prefs).lyricPosition = 1
+        assertEquals(1, SettingsRepository(prefs).lyricPosition)
+    }
+
+    @Test
+    fun `position clamps to minus 1 0 1`() {
+        val prefs = FakePrefs()
+        SettingsRepository(prefs).lyricPosition = 9
+        assertEquals(1, SettingsRepository(prefs).lyricPosition)
+        prefs.data[SettingsKeys.LYRIC_POSITION] = 7
+        assertEquals(0, SettingsRepository(prefs).lyricPosition)
+    }
 }

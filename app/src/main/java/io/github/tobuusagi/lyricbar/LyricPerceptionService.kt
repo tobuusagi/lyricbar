@@ -151,6 +151,7 @@ class LyricPerceptionService : Service() {
             }
             overlay.hide()
             LyricDiag.reset()
+            StripRequest.active = false
             return
         }
         val controller = coneplayer[0]
@@ -181,6 +182,7 @@ class LyricPerceptionService : Service() {
             currentLyrics = null
             lastRawPos = null
             gate.reset()
+            StripRequest.active = false
             overlay.hide()
             wordView.showLine(null, 0L)
             val uri = metadata?.getString(MediaMetadata.METADATA_KEY_MEDIA_URI)
@@ -225,8 +227,14 @@ class LyricPerceptionService : Service() {
 
         lifecycle.onPlaybackActive()
         val lines = currentLyrics?.lines
-        if (lines.isNullOrEmpty()) return
+        if (lines.isNullOrEmpty()) {
+            StripRequest.active = false
+            return
+        }
         overlay.show(settings.showOnLockScreen)
+        wordView.setLyricStyle(settings.lyricLengthScale, settings.lyricPosition)
+        wordView.setStrip(StripResult.bitmap, StripResult.dark)
+        StripRequest.active = true
         val pos = tracker.currentPositionMs()
         val line = wordView.lineAt(lines, pos)
         // Unconditional redraw: the line must follow the position every tick.
@@ -254,6 +262,7 @@ class LyricPerceptionService : Service() {
                         "resolved lines=${lyrics?.lines?.size ?: 0} $status",
                     )
                     if (lyrics == null) {
+                        StripRequest.active = false
                         overlay.hide()
                     } else {
                         overlay.show(settings.showOnLockScreen)
@@ -268,6 +277,7 @@ class LyricPerceptionService : Service() {
     /** Pause path: hide the window, keep the service (resume re-shows instantly). */
     fun onPlaybackPaused() {
         lifecycle.onPlaybackPaused()
+        StripRequest.active = false
         overlay.hide()
     }
 
@@ -280,6 +290,7 @@ class LyricPerceptionService : Service() {
     private fun shutdown() {
         handler.removeCallbacks(ticker)
         lifecycle.onServiceStopped()
+        StripRequest.active = false
         overlay.hide()
         currentLyrics = null
         currentKey = null

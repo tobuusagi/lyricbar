@@ -1,0 +1,65 @@
+package io.github.tobuusagi.lyricbar.render
+
+/**
+ * Pure layout/luminance math for the status-bar lyric view (0.3.0).
+ * No Android dependencies — fully JVM-unit-testable.
+ */
+object LyricRender {
+
+    /** Result of fitting one lyric line into the available width. */
+    data class FitResult(val sizePx: Float, val truncate: Boolean)
+
+    /**
+     * Shrink-to-fit: target size unless the text would overflow, down to
+     * [minPx]; below that the text must be truncated.
+     */
+    fun fitSize(targetPx: Float, textWidthPx: Float, maxWidthPx: Float, minPx: Float): FitResult {
+        if (textWidthPx <= 0f || maxWidthPx <= 0f) return FitResult(targetPx, false)
+        if (textWidthPx <= maxWidthPx) return FitResult(targetPx, false)
+        val shrunk = targetPx * (maxWidthPx / textWidthPx)
+        return if (shrunk < minPx) FitResult(minPx, true) else FitResult(shrunk, false)
+    }
+
+    /** Clamp the text block so it stays fully on screen with [margin] each side. */
+    fun clampLeft(desiredLeft: Float, textWidth: Float, viewWidth: Float, margin: Float): Float {
+        if (textWidth >= viewWidth - 2 * margin) return margin
+        return desiredLeft.coerceIn(margin, viewWidth - margin - textWidth)
+    }
+
+    /**
+     * Rec.709 relative-luminance average over ARGB_8888 pixels; dark (black
+     * text) below the 0.5 threshold, bright (white text) at or above it.
+     */
+    fun isDarkBackground(pixels: IntArray): Boolean =
+        pixels.isNotEmpty() && luminanceAvg(pixels) < 0.5
+
+    /** Rec.709 average luminance in 0..1 (empty defaults to bright 1). */
+    fun luminanceAvg(pixels: IntArray): Float {
+        if (pixels.isEmpty()) return 1f
+        var sum = 0.0
+        for (p in pixels) {
+            val r = (p shr 16) and 0xFF
+            val g = (p shr 8) and 0xFF
+            val b = p and 0xFF
+            sum += (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255.0
+        }
+        return (sum / pixels.size).toFloat()
+    }
+
+    /**
+     * Hysteresis flip-flop against flicker at the threshold (0.5 ± 0.05):
+     * dark stays dark until luminance reaches 0.55, bright stays bright
+     * until it drops to 0.45, so a shimmering boundary sampled at 4Hz
+     * cannot strobe black/white.
+     */
+    class FlipDebouncer(
+        private val low: Float = 0.45f,
+        private val high: Float = 0.55f,
+        var dark: Boolean = false,
+    ) {
+        fun update(luminance: Float): Boolean {
+            dark = if (dark) luminance < high else luminance < low
+            return dark
+        }
+    }
+}

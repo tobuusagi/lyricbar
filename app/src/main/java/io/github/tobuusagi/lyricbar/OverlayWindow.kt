@@ -8,8 +8,10 @@ import android.view.View
 import android.view.WindowManager
 
 /**
- * Overlay lyric strip skeleton: status-bar bottom area, touch passthrough,
- * fixed white-on-backing style (see [PlaceholderLyricRenderer]).
+ * Status-bar lyric strip (0.3.0): the window sits at the very top (y=0) with
+ * the status-bar height so the lyric line lives inside the status bar;
+ * still unfocusable/untouchable, full width, fully transparent, laid out
+ * edge-to-edge (no system-bar inset push-down, cutout areas drawable).
  *
  * Lock-screen behavior follows [LockScreenPolicy]: the caller passes the
  * persisted switch; if the ROM rejects the show-when-locked flag the window
@@ -24,20 +26,35 @@ class OverlayWindow(
     private var attached = false
     private var lastLockRequest: Boolean = false
 
+    /** Status-bar height in px, or 0 when the resource is missing. */
+    internal fun statusBarHeightPx(): Int =
+        context.resources.let { res ->
+            val resId = res.getIdentifier("status_bar_height", "dimen", "android")
+            if (resId > 0) res.getDimensionPixelSize(resId) else 0
+        }
+
+    private fun barHeightPx(): Int {
+        val h = statusBarHeightPx()
+        return if (h > 0) h else (24f * context.resources.displayMetrics.density + 0.5f).toInt()
+    }
+
     private fun params(showOnLock: Boolean) =
         WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
-            WindowManager.LayoutParams.WRAP_CONTENT,
+            barHeightPx(),
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT,
         ).apply {
             gravity = Gravity.TOP
-            y = context.resources.let { res ->
-                val resId = res.getIdentifier("status_bar_height", "dimen", "android")
-                if (resId > 0) res.getDimensionPixelSize(resId) else 0
+            x = 0
+            y = 0
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
             }
             if (showOnLock) {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
