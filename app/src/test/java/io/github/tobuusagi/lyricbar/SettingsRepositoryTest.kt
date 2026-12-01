@@ -83,9 +83,9 @@ class SettingsRepositoryTest {
     }
 
     @Test
-    fun `position defaults to center and persists`() {
+    fun `position defaults to left and persists`() {
         val prefs = FakePrefs()
-        assertEquals(0, SettingsRepository(prefs).lyricPosition)
+        assertEquals(-1, SettingsRepository(prefs).lyricPosition)
         SettingsRepository(prefs).lyricPosition = -1
         assertEquals(-1, SettingsRepository(prefs).lyricPosition)
         SettingsRepository(prefs).lyricPosition = 1
@@ -98,6 +98,6 @@ class SettingsRepositoryTest {
         SettingsRepository(prefs).lyricPosition = 9
         assertEquals(1, SettingsRepository(prefs).lyricPosition)
         prefs.data[SettingsKeys.LYRIC_POSITION] = 7
-        assertEquals(0, SettingsRepository(prefs).lyricPosition)
+        assertEquals(-1, SettingsRepository(prefs).lyricPosition)
     }
 }

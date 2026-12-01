@@ -7,8 +7,12 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.view.Display
+import android.view.View
+import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
+import io.github.tobuusagi.lyricbar.model.LyricLine
 import io.github.tobuusagi.lyricbar.render.LyricRender
+import io.github.tobuusagi.lyricbar.render.WordLyricView
 
 /**
  * Text geometry published by [render.WordLyricView] so the sampler screenshots
@@ -45,6 +49,24 @@ class StripSamplerService : AccessibilityService() {
     @Volatile private var inFlight = false
     @Volatile private var flightStartMs = 0L
     private val flip = LyricRender.FlipDebouncer()
+
+    // z-order bet (0.3.2): the overlay is added BY this enabled service with
+    // TYPE_ACCESSIBILITY_OVERLAY, the only non-root non-signature type that
+    // can paint above the system status bar. The perception service keeps
+    // driving content + visibility through A11yOverlay.host.
+    private var a11yView: WordLyricView? = null
+    private var a11yOverlay: OverlayWindow? = null
+    private val a11yHost = object : A11yOverlay.Host {
+        override fun view(): WordLyricView =
+            a11yView ?: throw IllegalStateException("a11y overlay view not ready")
+
+        override fun setVisible(visible: Boolean, showOnLock: Boolean) {
+            val o = a11yOverlay ?: return
+            if (visible) o.show(showOnLock) else o.hide()
+        }
+
+        override fun isAttached(): Boolean = a11yOverlay?.isAttached() == true
+    }
     private val loop = object : Runnable {
         override fun run() {
             tick()
@@ -53,17 +75,48 @@ class StripSamplerService : AccessibilityService() {
     }
 
     override fun onServiceConnected() {
+        val view = WordLyricView(this)
+        val renderer = object : LyricRenderer {
+            override fun contentView(): View = view
+            override fun showPlaceholder(text: String) {
+                view.showLine(LyricLine(text = text, beginMs = 0L, endMs = null), 0L)
+            }
+            override fun showLines(lines: List<LyricLine>?, positionMs: Long) {
+                view.showLine(lines?.let { view.lineAt(it, positionMs) }, positionMs)
+            }
+            override fun clear() {
+                view.showLine(null, 0L)
+            }
+        }
+        a11yView = view
+        a11yOverlay = OverlayWindow(
+            this, renderer,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+        )
+        A11yOverlay.host = a11yHost
         handler.removeCallbacks(loop)
         handler.post(loop)
     }
 
     override fun onInterrupt() {
         handler.removeCallbacks(loop)
+        shutdownHost()
     }
 
     override fun onUnbind(intent: android.content.Intent?): Boolean {
         handler.removeCallbacks(loop)
+        shutdownHost()
         return super.onUnbind(intent)
+    }
+
+    private fun shutdownHost() {
+        A11yOverlay.host = null
+        try {
+            a11yOverlay?.hide()
+        } catch (_: Exception) {
+        }
+        a11yOverlay = null
+        a11yView = null
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {}

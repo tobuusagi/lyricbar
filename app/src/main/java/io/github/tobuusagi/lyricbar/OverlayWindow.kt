@@ -20,6 +20,7 @@ import android.view.WindowManager
 class OverlayWindow(
     private val context: Context,
     private val renderer: LyricRenderer,
+    private val windowType: Int = WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
 ) {
     private val windowManager =
         context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
@@ -42,7 +43,7 @@ class OverlayWindow(
         WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
             barHeightPx(),
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            windowType,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or

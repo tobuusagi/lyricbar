@@ -13,7 +13,7 @@ object SettingsKeys {
     const val MIN_LYRIC_LENGTH = 0.6f
     const val MAX_LYRIC_LENGTH = 1.8f
     const val LYRIC_POSITION = "lyric_position"
-    const val DEFAULT_LYRIC_POSITION = 0
+    const val DEFAULT_LYRIC_POSITION = -1
 }
 
 /** Thin SharedPreferences wrapper. Pure defaults live in [SettingsKeys].

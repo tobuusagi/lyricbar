@@ -33,6 +33,39 @@ object LyricRender {
     fun isDarkBackground(pixels: IntArray): Boolean =
         pixels.isNotEmpty() && luminanceAvg(pixels) < 0.5
 
+    /** Clamps the text block inside [bandLeft, bandRight]. */
+    fun clampInBand(desiredLeft: Float, textWidth: Float, bandLeft: Float, bandRight: Float): Float {
+        if (textWidth >= bandRight - bandLeft) return bandLeft
+        return desiredLeft.coerceIn(bandLeft, bandRight - textWidth)
+    }
+
+    /**
+     * Picks the horizontal band for the whole line (0.3.2, revised): the
+     * fluid-cloud/notch capsule sits on top of everything and can never be
+     * covered, so the line always lives in a cloud-free side band. Default
+     * (and left alignment) uses the LEFT band — clock right edge to capsule
+     * left edge — with an opaque strip that hides the clock behind the text.
+     * Center/right fall back to the wider side band, still cloud-free.
+     *
+     * @param cutoutLeft right edge of the left-side cutout (0 when none).
+     * @param cutoutRight left edge of the right-side cutout (= viewWidth when none).
+     * @param preferLeft true for left alignment: take the left band whenever usable.
+     */
+    fun contentBand(
+        viewWidth: Float,
+        cutoutLeft: Float,
+        cutoutRight: Float,
+        margin: Float,
+        preferLeft: Boolean = false,
+    ): Pair<Float, Float> {
+        val leftW = cutoutLeft - margin
+        val rightW = viewWidth - margin - cutoutRight
+        if (leftW <= 0 && rightW <= 0) return margin to viewWidth - margin
+        if (preferLeft && leftW > 0) return margin to cutoutLeft.coerceAtLeast(margin)
+        if (leftW >= rightW) return margin to cutoutLeft.coerceAtLeast(margin)
+        return cutoutRight.coerceAtMost(viewWidth - margin) to (viewWidth - margin)
+    }
+
     /** Rec.709 average luminance in 0..1 (empty defaults to bright 1). */
     fun luminanceAvg(pixels: IntArray): Float {
         if (pixels.isEmpty()) return 1f

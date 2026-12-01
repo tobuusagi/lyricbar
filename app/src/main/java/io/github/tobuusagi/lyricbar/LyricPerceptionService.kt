@@ -135,6 +135,30 @@ class LyricPerceptionService : Service() {
     private val gate = ResolveGate()
     private var lastRawPos: Long? = null
 
+    /**
+     * Display routing (0.3.2 z-order bet): when the accessibility service
+     * hosts an overlay window, content goes to its view and the local
+     * fallback window stays detached — never two lyric bars at once.
+     */
+    private fun stageView(): WordLyricView = try {
+        A11yOverlay.host?.view() ?: wordView
+    } catch (_: Exception) {
+        wordView
+    }
+
+    private fun stageShow(visible: Boolean) {
+        val host = A11yOverlay.host
+        if (host != null) {
+            overlay.hide()
+            try {
+                host.setVisible(visible, settings.showOnLockScreen)
+            } catch (_: Exception) {
+            }
+        } else {
+            if (visible) overlay.show(settings.showOnLockScreen) else overlay.hide()
+        }
+    }
+
     private fun tick() {
         val controllers = watcher.playingSessions()
         val coneplayer = controllers.filter { controller ->
@@ -149,7 +173,7 @@ class LyricPerceptionService : Service() {
                 stopSelf()
                 return
             }
-            overlay.hide()
+            stageShow(false)
             LyricDiag.reset()
             StripRequest.active = false
             return
@@ -183,8 +207,8 @@ class LyricPerceptionService : Service() {
             lastRawPos = null
             gate.reset()
             StripRequest.active = false
-            overlay.hide()
-            wordView.showLine(null, 0L)
+            stageShow(false)
+            stageView().showLine(null, 0L)
             val uri = metadata?.getString(MediaMetadata.METADATA_KEY_MEDIA_URI)
             val fallback = fallbackLine()
             if (title.isNotBlank() || artist.isNotBlank()) {
@@ -231,14 +255,15 @@ class LyricPerceptionService : Service() {
             StripRequest.active = false
             return
         }
-        overlay.show(settings.showOnLockScreen)
-        wordView.setLyricStyle(settings.lyricLengthScale, settings.lyricPosition)
-        wordView.setStrip(StripResult.bitmap, StripResult.dark)
+        val stage = stageView()
+        stage.setLyricStyle(settings.lyricLengthScale, settings.lyricPosition)
+        stage.setStrip(StripResult.bitmap, StripResult.dark)
+        stageShow(true)
         StripRequest.active = true
         val pos = tracker.currentPositionMs()
-        val line = wordView.lineAt(lines, pos)
+        val line = stage.lineAt(lines, pos)
         // Unconditional redraw: the line must follow the position every tick.
-        wordView.showLine(line, pos)
+        stage.showLine(line, pos)
         val idx = line?.let { lines.indexOf(it) } ?: -1
         LyricDiag.update(" | ${idx + 1}/${lines.size} ${LyricDiag.formatMs(pos)}")
     }
@@ -263,9 +288,9 @@ class LyricPerceptionService : Service() {
                     )
                     if (lyrics == null) {
                         StripRequest.active = false
-                        overlay.hide()
+                        stageShow(false)
                     } else {
-                        overlay.show(settings.showOnLockScreen)
+                        stageShow(true)
                     }
                 }
             },
@@ -278,20 +303,20 @@ class LyricPerceptionService : Service() {
     fun onPlaybackPaused() {
         lifecycle.onPlaybackPaused()
         StripRequest.active = false
-        overlay.hide()
+        stageShow(false)
     }
 
     /** Resume path used with [PlaybackResumer]: window first, then start. */
     fun onPlaybackResumed() {
         lifecycle.onPlaybackActive()
-        overlay.show(settings.showOnLockScreen)
+        stageShow(true)
     }
 
     private fun shutdown() {
         handler.removeCallbacks(ticker)
         lifecycle.onServiceStopped()
         StripRequest.active = false
-        overlay.hide()
+        stageShow(false)
         currentLyrics = null
         currentKey = null
         repository.shutdown()

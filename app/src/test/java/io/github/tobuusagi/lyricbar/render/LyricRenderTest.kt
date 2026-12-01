@@ -49,8 +49,7 @@ class LyricRenderTest {
     }
 
     @Test
-    fun `mid gray boundary follows the 0_5 rule`() {
-        // 128/255 = 0.502 >= 0.5 → bright background → white text.
+    fun `mid gray boundary follows the 0_5 rule`() {        // 128/255 = 0.502 >= 0.5 → bright background → white text.
         val gray128 = IntArray(64) { -0x7F7F80 }
         assertFalse(LyricRender.isDarkBackground(gray128))
         // 127/255 = 0.498 < 0.5 → dark background → black text.
@@ -87,5 +86,45 @@ class LyricRenderTest {
         // Bright holds at 0.46 (needs 0.45 strictly below... 0.46 > 0.45).
         assertFalse(f.update(0.46f))
         assertTrue(f.update(0.44f))
+    }
+
+    @Test
+    fun `no cutout uses the full width`() {
+        val (l, r) = LyricRender.contentBand(1000f, 0f, 1000f, 8f)
+        assertEquals(8f, l, 0.001f)
+        assertEquals(992f, r, 0.001f)
+    }
+
+    @Test
+    fun `whole line goes into the wider cutout-free side`() {
+        // Middle capsule ~a third of the width: right side wins.
+        val (l, r) = LyricRender.contentBand(1216f, 350f, 650f, 8f)
+        assertEquals(650f, l, 0.001f)
+        assertEquals(1208f, r, 0.001f)
+        // Left notch: left side wins.
+        val (l2, r2) = LyricRender.contentBand(1000f, 200f, 1000f, 8f)
+        assertEquals(8f, l2, 0.001f)
+        assertEquals(200f, r2, 0.001f)
+    }
+
+    @Test
+    fun `left alignment always takes the left band`() {
+        // Default lyric spot: whole sentence into the left band (clock right
+        // edge to capsule left edge), never across the middle capsule.
+        val (l, r) = LyricRender.contentBand(1216f, 350f, 650f, 8f, preferLeft = true)
+        assertEquals(8f, l, 0.001f)
+        assertEquals(350f, r, 0.001f)
+        // No left band (left-side capsule): falls back to the usable side.
+        val (l2, r2) = LyricRender.contentBand(1000f, 0f, 700f, 8f, preferLeft = true)
+        assertEquals(700f, l2, 0.001f)
+        assertEquals(992f, r2, 0.001f)
+    }
+
+    @Test
+    fun `slider positions clamp inside the band`() {
+        assertEquals(8f, LyricRender.clampInBand(-50f, 200f, 8f, 500f), 0.001f)
+        assertEquals(300f, LyricRender.clampInBand(900f, 200f, 8f, 500f), 0.001f)
+        assertEquals(154f, LyricRender.clampInBand(154f, 200f, 8f, 500f), 0.001f)
+        assertEquals(8f, LyricRender.clampInBand(0f, 600f, 8f, 500f), 0.001f)
     }
 }

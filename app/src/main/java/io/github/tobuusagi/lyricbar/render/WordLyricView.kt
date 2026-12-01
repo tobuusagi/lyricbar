@@ -5,10 +5,12 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.os.Build
 import android.text.TextUtils
 import android.text.TextPaint
 import android.util.AttributeSet
 import android.view.View
+import android.view.WindowInsets
 import io.github.tobuusagi.lyricbar.StripRequest
 import io.github.tobuusagi.lyricbar.model.LyricLine
 
@@ -46,6 +48,13 @@ class WordLyricView @JvmOverloads constructor(
     @Volatile private var strip: Bitmap? = null
     @Volatile private var stripDark: Boolean = false
 
+    // Punch-hole capsule edges from the root insets (px in view coordinates).
+    // The capsule is system-drawn and always on top: text and background stay
+    // inside the wider cutout-free side band.
+    @Volatile private var cutoutLeft: Int = 0
+    @Volatile private var cutoutRight: Int = 0
+    @Volatile private var hasCutout: Boolean = false
+
     fun showLine(line: LyricLine?, positionMs: Long) {
         this.line = line
         this.positionMs = positionMs
@@ -75,6 +84,32 @@ class WordLyricView @JvmOverloads constructor(
     /** Pure lookup used by tests and the service tick. */
     fun lineAt(lines: List<LyricLine>, positionMs: Long): LyricLine? =
         lookupLine(lines, positionMs)
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        requestApplyInsets()
+    }
+
+    override fun onApplyWindowInsets(insets: WindowInsets): WindowInsets {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && width > 0) {
+            val cutout = insets.displayCutout
+            if (cutout != null) {
+                var l = 0
+                var r = width
+                for (rect in cutout.boundingRects) {
+                    if (rect.centerX() < width / 2) {
+                        l = l.coerceAtLeast(rect.right)
+                    } else {
+                        r = r.coerceAtMost(rect.left)
+                    }
+                }
+                cutoutLeft = l
+                cutoutRight = r
+                hasCutout = true
+            }
+        }
+        return super.onApplyWindowInsets(insets)
+    }
 
     companion object {
         const val LAST_LINE_FALLBACK_MS = 10_000L
@@ -118,12 +153,24 @@ class WordLyricView @JvmOverloads constructor(
             full
         }
         val textW = textPaint.measureText(shown)
-        val desiredLeft = when (align) {
-            -1 -> margin
-            1 -> w - margin - textW
-            else -> (w - textW) / 2f
+        // Whole line goes into the wider cutout-free side band (0.3.2):
+        // the system capsule is always on top, so text never sits under it.
+        val cutL: Float
+        val cutR: Float
+        if (hasCutout) {
+            cutL = cutoutLeft.toFloat()
+            cutR = cutoutRight.toFloat()
+        } else {
+            cutL = 0f
+            cutR = w
         }
-        val left = LyricRender.clampLeft(desiredLeft, textW, w, margin)
+        val (bandL, bandR) = LyricRender.contentBand(w, cutL, cutR, margin, preferLeft = align == -1)
+        val desiredLeft = when (align) {
+            -1 -> bandL
+            1 -> bandR - textW
+            else -> (bandL + bandR - textW) / 2f
+        }
+        val left = LyricRender.clampInBand(desiredLeft, textW, bandL, bandR)
 
         // Narrow screenshot strip behind the text only (never full width).
         val bg = strip
